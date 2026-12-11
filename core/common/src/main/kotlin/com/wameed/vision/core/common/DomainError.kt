@@ -1,40 +1,50 @@
 package com.wameed.vision.core.common
 
 /**
- * Root marker for typed, non-exception domain and boundary errors across WAMEED-Vision.
+ * Standardized error taxonomy across WAMEED-Vision modules (`Phase 2 Detailed Technical Design v1.3`, Sec. 5).
  */
-sealed interface DomainError {
-    val code: String
-    val message: String
-    val retryable: Boolean
+enum class ErrorCategory {
+    INPUT_ERROR,
+    PERMISSION_ERROR,
+    RESOURCE_ERROR,
+    RUNTIME_ERROR,
+    TIMEOUT,
+    DATA_ERROR,
+    INTERNAL_ERROR,
+}
 
-    data class Validation(
-        override val code: String,
-        override val message: String,
-        override val retryable: Boolean = false,
-    ) : DomainError
+/**
+ * Recommended recovery action attached to a [DomainError].
+ */
+enum class RecoveryMechanism {
+    RETRY,
+    FALLBACK,
+    DEGRADE,
+    REJECT,
+    RECOVER,
+    ISOLATE,
+}
 
-    data class StaleEvidence(
-        override val code: String,
-        override val message: String,
-        override val retryable: Boolean = true,
-    ) : DomainError
-
-    data class ResourceUnavailable(
-        override val code: String,
-        override val message: String,
-        override val retryable: Boolean = true,
-    ) : DomainError
-
-    data class PolicyViolation(
-        override val code: String,
-        override val message: String,
-        override val retryable: Boolean = false,
-    ) : DomainError
-
-    data class Unexpected(
-        override val code: String,
-        override val message: String,
-        override val retryable: Boolean = false,
-    ) : DomainError
+/**
+ * Typed, non-exception boundary error carried across WAMEED-Vision modules.
+ *
+ * [diagnosticMessage] MUST remain strictly PII-free (no raw camera frames, audio buffers,
+ * face/object embeddings, or user identifiers).
+ */
+data class DomainError(
+    val errorCode: String,
+    val category: ErrorCategory,
+    val recoverable: Boolean,
+    val retryable: Boolean,
+    val recommendedRecovery: RecoveryMechanism,
+    val taskId: TaskId? = null,
+    val operationId: OperationId? = null,
+    val source: String,
+    val occurredAtMonotonicMs: Long,
+    val diagnosticMessage: String,
+) {
+    init {
+        require(errorCode.isNotBlank()) { "errorCode must not be blank" }
+        require(source.isNotBlank()) { "source must not be blank" }
+    }
 }

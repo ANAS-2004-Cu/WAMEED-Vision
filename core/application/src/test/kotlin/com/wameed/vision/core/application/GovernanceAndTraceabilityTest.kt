@@ -37,13 +37,33 @@ class GovernanceAndTraceabilityTest {
         val dataRows = lines.drop(1).map { parseCsvLine(it) }
         assertEquals(EXPECTED_TOTAL_ROWS, dataRows.size, "Expected exactly 117 traceability rows")
 
+        val allowedStatuses = setOf(
+            "NOT_STARTED",
+            "IN_PROGRESS",
+            "CONTRACT_VERIFIED",
+            "VERIFIED_IN_CORE",
+            "PASSED",
+        )
+        val wp02CoreVerifiedIds = setOf("P2-INT-009", "P2-INT-018", "P2-INT-019", "P2-INT-024")
+        val rowsById = dataRows.associateBy { it[0] }
+
         for ((index, row) in dataRows.withIndex()) {
             assertEquals(expectedHeader.size, row.size, "Row ${index + 2} must have ${expectedHeader.size} columns")
             assertTrue(row[0].isNotBlank(), "Row ${index + 2} has blank id")
             assertTrue(row[2].isNotBlank(), "Row ${index + 2} has blank title")
             assertTrue(row[3].isNotBlank(), "Row ${index + 2} has blank owning_logical_components")
             assertTrue(row[4].isNotBlank(), "Row ${index + 2} has blank work_package")
-            assertEquals("NOT_STARTED", row[8], "WP-00 initial status must be NOT_STARTED for ${row[0]}")
+            assertTrue(row[8] in allowedStatuses, "Unexpected status '${row[8]}' for ${row[0]}")
+            if (row[0].startsWith("FR-") || row[0].startsWith("AT-")) {
+                assertFalse(row[8] == "PASSED", "${row[0]} must not be marked PASSED before device/E2E gates")
+            }
+        }
+
+        for (verifiedId in wp02CoreVerifiedIds) {
+            val row = rowsById[verifiedId] ?: error("Missing $verifiedId in traceability.csv")
+            assertEquals("VERIFIED_IN_CORE", row[8], "$verifiedId must be VERIFIED_IN_CORE in WP-02")
+            assertFalse(row[6] == "PENDING" || row[6].isBlank(), "$verifiedId must record exact test_id")
+            assertFalse(row[7] == "PENDING" || row[7].isBlank(), "$verifiedId must record evidence_artifact")
         }
 
         val ids = dataRows.map { it[0] }

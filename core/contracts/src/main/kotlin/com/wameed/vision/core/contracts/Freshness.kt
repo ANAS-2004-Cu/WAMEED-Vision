@@ -1,20 +1,9 @@
 package com.wameed.vision.core.contracts
 
 /**
- * Temporal validity state of an event or evidence artifact evaluated against monotonic time.
+ * Temporal validity axis of an observation, event, or evidence artifact evaluated strictly
+ * against monotonic time (`Phase 2 Detailed Technical Design v1.3`, Sec. 3.2-3.3).
+ *
+ * Values: `FRESH`, `STALE`, `UNKNOWN`, `CONFLICT`, `INVALID`.
  */
-enum class Freshness {
-    FRESH,
-    AGING,
-    STALE,
-    EXPIRED,
-}
-
-/**
- * Explicit monotonic freshness metadata attached to contract envelopes.
- */
-data class FreshnessMetadata(
-    val capturedAtMonotonicMillis: Long,
-    val maxValidAgeMillis: Long,
-    val state: Freshness,
-)
+typealias Freshness = com.wameed.vision.core.common.Freshness

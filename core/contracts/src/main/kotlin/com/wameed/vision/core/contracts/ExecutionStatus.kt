@@ -1,13 +1,9 @@
 package com.wameed.vision.core.contracts
 
 /**
- * Lifecycle status of a coordinated task, pipeline stage, or port invocation.
+ * Canonical execution outcome status of a coordinated task, pipeline stage, or port operation.
+ *
+ * Strictly separated from envelope schema/delivery status (`EventEnvelope.status`).
+ * Values: `COMPLETED`, `PARTIAL`, `FAILED`, `REJECTED`, `TIMED_OUT`, `CANCELLED`.
  */
-enum class ExecutionStatus {
-    PENDING,
-    RUNNING,
-    COMPLETED,
-    DEGRADED,
-    CANCELLED,
-    FAILED,
-}
+typealias ExecutionStatus = com.wameed.vision.core.common.ExecutionStatus

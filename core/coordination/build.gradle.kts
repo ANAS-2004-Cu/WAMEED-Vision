@@ -6,8 +6,11 @@ dependencies {
     implementation(project(":core:common"))
     implementation(project(":core:contracts"))
     implementation(project(":core:domain"))
+    implementation(libs.kotlinx.coroutines.core)
 
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
+    testImplementation(libs.kotlinx.coroutines.test)
+    testImplementation(testFixtures(project(":core:common")))
     testRuntimeOnly(libs.junit.jupiter.engine)
 }

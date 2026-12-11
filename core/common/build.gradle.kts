@@ -1,5 +1,6 @@
 plugins {
     id("wameed.kotlin.jvm")
+    `java-test-fixtures`
 }
 
 dependencies {

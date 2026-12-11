@@ -16,6 +16,9 @@ androidxActivity = "1.9.3"
 # Static analysis
 detekt = "1.23.7"
 
+# Concurrency
+coroutines = "1.9.0"
+
 # Testing
 junit5 = "5.8.2"
 junit4 = "4.13.2"
@@ -25,6 +28,10 @@ junit4 = "4.13.2"
 android-gradlePlugin = { group = "com.android.tools.build", name = "gradle", version.ref = "agp" }
 kotlin-gradlePlugin = { group = "org.jetbrains.kotlin", name = "kotlin-gradle-plugin", version.ref = "kotlin" }
 detekt-gradlePlugin = { group = "io.gitlab.arturbosch.detekt", name = "detekt-gradle-plugin", version.ref = "detekt" }
+
+# Concurrency (:core:coordination)
+kotlinx-coroutines-core = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-core", version.ref = "coroutines" }
+kotlinx-coroutines-test = { group = "org.jetbrains.kotlinx", name = "kotlinx-coroutines-test", version.ref = "coroutines" }
 
 # AndroidX (:app shell only)
 androidx-core-ktx = { group = "androidx.core", name = "core-ktx", version.ref = "androidxCoreKtx" }

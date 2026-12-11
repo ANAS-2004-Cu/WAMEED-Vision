@@ -7,5 +7,6 @@ dependencies {
 
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)
+    testImplementation(testFixtures(project(":core:common")))
     testRuntimeOnly(libs.junit.jupiter.engine)
 }
