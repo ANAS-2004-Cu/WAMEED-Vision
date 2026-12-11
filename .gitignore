@@ -1,0 +1,23 @@
+# Gradle & Kotlin
+.gradle/
+.kotlin/
+build/
+**/build/
+
+# Local environment configuration (must NEVER be committed)
+local.properties
+
+# IDE files
+.idea/
+*.iml
+*.ipr
+*.iws
+.vscode/
+
+# Keystores & secrets
+*.jks
+*.keystore
+
+# OS generated files
+.DS_Store
+Thumbs.db

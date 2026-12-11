@@ -1,0 +1,31 @@
+pluginManagement {
+    includeBuild("build-logic/convention-plugins")
+    repositories {
+        google {
+            content {
+                includeGroupByRegex("com\\.android.*")
+                includeGroupByRegex("com\\.google.*")
+                includeGroupByRegex("androidx.*")
+            }
+        }
+        mavenCentral()
+        gradlePluginPortal()
+    }
+}
+
+dependencyResolutionManagement {
+    repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS)
+    repositories {
+        google()
+        mavenCentral()
+    }
+}
+
+rootProject.name = "WAMEED-Vision"
+
+include(":app")
+include(":core:common")
+include(":core:contracts")
+include(":core:domain")
+include(":core:coordination")
+include(":core:application")

@@ -1,0 +1,226 @@
+package com.wameed.vision.core.application
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.io.File
+import javax.xml.parsers.DocumentBuilderFactory
+
+/**
+ * Automated WP-01 architecture, manifest, and module documentation guardrail tests.
+ */
+class ArchitectureGuardrailTest {
+
+    private val repoRoot: File by lazy { locateRepoRoot() }
+
+    @Test
+    fun `core modules have zero forbidden imports and zero forbidden dependencies`() {
+        val pureCoreModules = listOf(
+            ":core:common",
+            ":core:contracts",
+            ":core:domain",
+            ":core:coordination",
+            ":core:application",
+        )
+
+        val forbiddenImportPrefixes = listOf(
+            "android.",
+            "androidx.",
+            "org.onnxruntime.",
+            "com.google.ai.edge.litert.",
+            "androidx.room.",
+        )
+
+        val forbiddenBuildTokens = listOf(
+            "android.",
+            "androidx.",
+            "com.android",
+            "onnxruntime",
+            "litert",
+            "sherpa-onnx",
+            "sqlcipher",
+            "camerax",
+            "mediapipe",
+            "androidx.room",
+        )
+
+        for (module in pureCoreModules) {
+            val moduleDir = moduleDir(module)
+            assertNoForbiddenImports(module, moduleDir, forbiddenImportPrefixes)
+            assertNoForbiddenBuildTokens(module, File(moduleDir, "build.gradle.kts"), forbiddenBuildTokens)
+        }
+    }
+
+    @Test
+    fun `module dependency graph matches WP-01 rules and has zero cycles`() {
+        val modules = parseIncludedModules(File(repoRoot, "settings.gradle.kts"))
+        val expectedModules = setOf(
+            ":app",
+            ":core:common",
+            ":core:contracts",
+            ":core:domain",
+            ":core:coordination",
+            ":core:application",
+        )
+        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare only the 6 WP-01 modules")
+
+        val dependenciesByModule = modules.associateWith { module ->
+            parseProjectDependencies(File(moduleDir(module), "build.gradle.kts"))
+        }
+
+        assertEquals(emptySet<String>(), dependenciesByModule[":core:common"])
+        assertEquals(setOf(":core:common"), dependenciesByModule[":core:contracts"])
+        assertEquals(setOf(":core:common"), dependenciesByModule[":core:domain"])
+        assertEquals(
+            setOf(":core:common", ":core:contracts", ":core:domain"),
+            dependenciesByModule[":core:coordination"],
+        )
+        assertEquals(
+            setOf(":core:common", ":core:domain", ":core:coordination"),
+            dependenciesByModule[":core:application"],
+        )
+
+        assertNoCycles(dependenciesByModule)
+    }
+
+    @Test
+    fun `app AndroidManifest does not declare INTERNET permission`() {
+        val manifestFile = File(repoRoot, "app/src/main/AndroidManifest.xml")
+        assertTrue(manifestFile.exists(), "app/src/main/AndroidManifest.xml must exist")
+
+        val rawText = manifestFile.readText()
+        assertFalse(
+            rawText.contains("android.permission.INTERNET"),
+            "AndroidManifest.xml must NOT declare android.permission.INTERNET",
+        )
+
+        val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(manifestFile)
+        val permissions = document.getElementsByTagName("uses-permission")
+        for (i in 0 until permissions.length) {
+            val attrs = permissions.item(i).attributes
+            val name = attrs?.getNamedItem("android:name")?.nodeValue
+            assertFalse(
+                name == "android.permission.INTERNET",
+                "Manifest uses-permission must not contain android.permission.INTERNET",
+            )
+        }
+    }
+
+    @Test
+    fun `every module in settings gradle has non-empty README with required sections`() {
+        val requiredSections = listOf(
+            "Purpose & Ownership",
+            "Structure",
+            "Public API",
+            "Allowed & Forbidden Dependencies",
+            "Data Flow",
+            "Lifecycle/Resources",
+            "Error Handling",
+            "Testing",
+            "Extension/Replacement",
+            "Constraints",
+        )
+
+        val targets = listOf(File(repoRoot, "README.md")) +
+            parseIncludedModules(File(repoRoot, "settings.gradle.kts")).map { File(moduleDir(it), "README.md") }
+
+        for (readme in targets) {
+            assertTrue(readme.exists(), "Missing README.md at ${readme.relativeTo(repoRoot)}")
+            val content = readme.readText()
+            assertTrue(content.isNotBlank(), "README.md must not be empty at ${readme.relativeTo(repoRoot)}")
+
+            for (section in requiredSections) {
+                assertTrue(
+                    content.contains("## $section"),
+                    "README.md at ${readme.relativeTo(repoRoot)} is missing required section '## $section'",
+                )
+            }
+        }
+    }
+
+    private fun assertNoForbiddenImports(
+        module: String,
+        moduleDir: File,
+        forbiddenImportPrefixes: List<String>,
+    ) {
+        val buildPathSegment = "${File.separator}build${File.separator}"
+        val ktFiles = moduleDir.walkTopDown()
+            .filter { it.isFile && it.extension == "kt" && !it.path.contains(buildPathSegment) }
+            .toList()
+
+        for (ktFile in ktFiles) {
+            val imports = ktFile.readLines()
+                .map { it.trim() }
+                .filter { it.startsWith("import ") }
+                .map { it.removePrefix("import ").trim() }
+
+            for (imp in imports) {
+                val violation = forbiddenImportPrefixes.firstOrNull { imp.startsWith(it) }
+                assertFalse(
+                    violation != null,
+                    "Forbidden import '$imp' in $module (${ktFile.relativeTo(repoRoot)})",
+                )
+            }
+        }
+    }
+
+    private fun assertNoForbiddenBuildTokens(
+        module: String,
+        buildFile: File,
+        forbiddenBuildTokens: List<String>,
+    ) {
+        val buildScript = buildFile.readText()
+        for (token in forbiddenBuildTokens) {
+            assertFalse(
+                buildScript.contains(token, ignoreCase = true),
+                "Forbidden dependency/plugin token '$token' in $module/build.gradle.kts",
+            )
+        }
+    }
+
+    private fun locateRepoRoot(): File {
+        var current: File? = File(System.getProperty("user.dir")).absoluteFile
+        while (current != null) {
+            if (File(current, "settings.gradle.kts").exists() && File(current, "gradle/libs.versions.toml").exists()) {
+                return current
+            }
+            current = current.parentFile
+        }
+        error("Unable to locate WAMEED-Vision repository root from ${System.getProperty("user.dir")}")
+    }
+
+    private fun moduleDir(modulePath: String): File {
+        val relative = modulePath.removePrefix(":").replace(":", File.separator)
+        return File(repoRoot, relative)
+    }
+
+    private fun parseIncludedModules(settingsFile: File): List<String> {
+        val regex = Regex("""include\("([^"]+)"\)""")
+        return regex.findAll(settingsFile.readText()).map { it.groupValues[1] }.toList()
+    }
+
+    private fun parseProjectDependencies(buildFile: File): Set<String> {
+        val regex = Regex("""project\("([^"]+)"\)""")
+        return regex.findAll(buildFile.readText()).map { it.groupValues[1] }.toSet()
+    }
+
+    private fun assertNoCycles(graph: Map<String, Set<String>>) {
+        val visiting = mutableSetOf<String>()
+        val visited = mutableSetOf<String>()
+
+        fun dfs(node: String) {
+            if (node in visited) return
+            assertTrue(visiting.add(node), "Dependency cycle detected involving $node")
+            for (dep in graph[node].orEmpty()) {
+                dfs(dep)
+            }
+            visiting.remove(node)
+            visited.add(node)
+        }
+
+        for (node in graph.keys) {
+            dfs(node)
+        }
+    }
+}

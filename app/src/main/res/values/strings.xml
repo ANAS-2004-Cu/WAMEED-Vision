@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">WAMEED Vision</string>
+    <string name="main_placeholder_title">WAMEED Vision</string>
+    <string name="main_placeholder_status">Foundation initialized. Core modules ready.</string>
+    <string name="main_placeholder_content_description">WAMEED Vision application shell. Foundation initialized and core modules are ready.</string>
+</resources>
