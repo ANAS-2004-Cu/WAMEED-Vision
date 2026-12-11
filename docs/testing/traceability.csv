@@ -1,0 +1,118 @@
+id,category,title,owning_logical_components,work_package,test_layer,test_id,evidence_artifact,status
+FR-001,FR,Camera startup and real-time frame analysis,"perception,spatial-safety,adapters:android,core:coordination","WP-03,WP-05",Integration,PENDING,PENDING,NOT_STARTED
+FR-002,FR,Detect and classify surrounding objects,"perception,adapters:ai-runtime",WP-05,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-003,FR,Estimate object positions relative to camera frame,"perception,spatial-safety",WP-05,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-004,FR,Track objects across consecutive frames,"perception,core:coordination",WP-05,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-005,FR,Scene understanding and inter-object relationships,"perception,core:coordination",WP-05,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-006,FR,Detect walkable areas,"spatial-safety,adapters:ai-runtime",WP-05,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-007,FR,"Estimate depth, distances, and reliability/uncertainty","spatial-safety,adapters:ai-runtime",WP-05,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-008,FR,"Detect spatial hazards including edges, stairs, and overhead obstacles","perception,spatial-safety",WP-05,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-009,FR,Detect motion and relative direction,"perception,spatial-safety,adapters:android",WP-05,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-010,FR,Support on-demand OCR and text reading,"perception,adapters:ai-runtime",WP-05,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-011,FR,Determine object direction relative to user,"spatial-safety,adapters:android",WP-05,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-012,FR,Estimate user position and heading using available means,"spatial-safety,navigation,adapters:android",WP-08,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-013,FR,Support indoor navigation using spatial maps,"navigation,memory",WP-08,Integration,PENDING,PENDING,NOT_STARTED
+FR-014,FR,Support creating or saving maps for known places,"navigation,memory,adapters:persistence",WP-08,Integration,PENDING,PENDING,NOT_STARTED
+FR-015,FR,Identify landmarks and points of interest inside a place,"navigation,memory,perception",WP-08,Integration,PENDING,PENDING,NOT_STARTED
+FR-016,FR,Provide real-time guidance during movement,"navigation,spatial-safety,voice",WP-08,Integration,PENDING,PENDING,NOT_STARTED
+FR-017,FR,Re-evaluate route when environment changes,"navigation,spatial-safety,core:coordination",WP-08,Integration,PENDING,PENDING,NOT_STARTED
+FR-018,FR,Communicate position/heading uncertainty instead of misleading guidance,"navigation,spatial-safety,voice",WP-08,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-019,FR,Register personal object and save multiple reference images,"memory,adapters:persistence","WP-07A,WP-07B",Integration,PENDING,PENDING,NOT_STARTED
+FR-020,FR,Extract visual embeddings and visual attributes for object,"memory,perception,adapters:ai-runtime",WP-07B,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-021,FR,Search for object within current scene,"memory,perception",WP-07B,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-022,FR,Distinguish between similar objects,memory,WP-07B,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-023,FR,"Save last-seen observation, relative location, and observation timestamp","memory,adapters:persistence","WP-07A,WP-07B",Integration,PENDING,PENDING,NOT_STARTED
+FR-024,FR,Evaluate freshness and reliability of object location,"memory,core:coordination",WP-07B,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-025,FR,Support updating and deleting object data,"memory,adapters:persistence","WP-07A,WP-07B",Integration,PENDING,PENDING,NOT_STARTED
+FR-026,FR,Register a person with explicit consent,"memory,adapters:persistence","WP-07A,WP-07B",Integration,PENDING,PENDING,NOT_STARTED
+FR-027,FR,Generate face embedding isolated from object embeddings,"memory,adapters:ai-runtime,adapters:persistence",WP-07B,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-028,FR,Recognize registered people only (closed-set),memory,WP-07B,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-029,FR,Reject identity attribution when confidence is insufficient,memory,WP-07B,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-030,FR,Delete registered person data across all derived stores,"memory,adapters:persistence","WP-07A,WP-07B",Integration,PENDING,PENDING,NOT_STARTED
+FR-031,FR,Isolate people data across user profiles/accounts,"memory,adapters:persistence","WP-07A,WP-07B",Integration,PENDING,PENDING,NOT_STARTED
+FR-032,FR,Register known places,"memory,adapters:persistence","WP-07A,WP-07B",Integration,PENDING,PENDING,NOT_STARTED
+FR-033,FR,Extract visual place descriptors,"memory,adapters:ai-runtime",WP-07B,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-034,FR,Utilize IMU and phone sensors,"memory,navigation,adapters:android","WP-03,WP-07B,WP-08",Integration,PENDING,PENDING,NOT_STARTED
+FR-035,FR,Support spatial maps when available,"memory,navigation,adapters:persistence","WP-07B,WP-08",Integration,PENDING,PENDING,NOT_STARTED
+FR-036,FR,Recognize place across lighting and viewpoint variations,memory,WP-07B,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-037,FR,Estimate confidence in place matching,memory,WP-07B,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-038,FR,Understand voice commands offline,"voice,adapters:ai-runtime,adapters:android",WP-06,Integration,PENDING,PENDING,NOT_STARTED
+FR-039,FR,"Support Egyptian Arabic, MSA, and English","voice,adapters:ai-runtime",WP-06,Integration,PENDING,PENDING,NOT_STARTED
+FR-040,FR,Convert results to speech using local offline TTS,"voice,adapters:ai-runtime,adapters:android",WP-06,Integration,PENDING,PENDING,NOT_STARTED
+FR-041,FR,Maintain multi-turn dialogue context,"voice,core:coordination",WP-06,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-042,FR,Support user interruption (barge-in) of ongoing speech,"voice,adapters:android",WP-06,Integration,PENDING,PENDING,NOT_STARTED
+FR-043,FR,"Control speech timing and prevent repetition and audio flooding",voice,"WP-05,WP-06",Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-044,FR,"Answer based on vision, memory, and available information","voice,agent,core:application","WP-06,WP-09",Integration,PENDING,PENDING,NOT_STARTED
+FR-045,FR,Analyze user request and determine intent/goal,"agent,voice",WP-09,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-046,FR,Select required tools to execute task,agent,WP-09,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-047,FR,Execute tasks sequentially or concurrently based on resources,"agent,core:coordination","WP-02,WP-09",Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-048,FR,Aggregate and fuse results from different tools,agent,WP-09,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-049,FR,"Validate result validity, timestamp/freshness, and confidence","agent,core:coordination","WP-02,WP-09",Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-050,FR,Manage priorities between tasks and alerts,"core:coordination,spatial-safety,voice","WP-02,WP-05",Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-051,FR,Stop or throttle tasks under resource pressure,"core:coordination,adapters:android","WP-02,WP-04",Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-052,FR,Handle tool failures without crashing the app,"agent,core:coordination","WP-02,WP-09",Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-053,FR,Isolate each user's data from others,"memory,adapters:persistence",WP-07A,Integration,PENDING,PENDING,NOT_STARTED
+FR-054,FR,Protect sensitive data locally at rest,adapters:persistence,WP-07A,Integration,PENDING,PENDING,NOT_STARTED
+FR-055,FR,Provide clear management for data storage consent and deletion,"memory,adapters:persistence,presentation",WP-07A,Integration,PENDING,PENDING,NOT_STARTED
+FR-056,FR,Never give confirmation unsupported by evidence,"spatial-safety,agent,voice","WP-05,WP-09",Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-057,FR,Invalidate spatial information that is no longer valid,"spatial-safety,core:coordination","WP-02,WP-05",Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-058,FR,Prioritize critical hazards,"spatial-safety,voice,core:coordination",WP-05,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-059,FR,Handle camera interruption or permission revocation,"adapters:android,spatial-safety",WP-03,Integration,PENDING,PENDING,NOT_STARTED
+FR-060,FR,Operate core functions in Airplane Mode,"app,adapters:ai-runtime,adapters:persistence","WP-04,WP-10",Integration / Device,PENDING,PENDING,NOT_STARTED
+FR-061,FR,Continuous Live Camera Awareness during Active Awareness session,"adapters:android,perception,core:coordination","WP-03,WP-05",Integration,PENDING,PENDING,NOT_STARTED
+FR-062,FR,Temporal Scene Understanding across time,"perception,core:coordination",WP-05,Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-063,FR,Event-Driven Perception Scheduling,"core:coordination,perception,spatial-safety","WP-02,WP-05",Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-064,FR,"Adaptive Inference Frequency based on motion, events, memory, thermal, battery","core:coordination,adapters:android,adapters:ai-runtime","WP-04,WP-05",Integration,PENDING,PENDING,NOT_STARTED
+FR-065,FR,Context-Aware Speech & Interruption,"voice,spatial-safety","WP-05,WP-06",Integration,PENDING,PENDING,NOT_STARTED
+FR-066,FR,Perception Result Freshness Management,"perception,core:coordination","WP-02,WP-05",Unit / Integration,PENDING,PENDING,NOT_STARTED
+FR-067,FR,Camera Session Lifecycle Management,adapters:android,WP-03,Integration,PENDING,PENDING,NOT_STARTED
+SC-01,SC,Environment Description (P0),"perception,spatial-safety,voice","WP-05,WP-06,WP-10",Scenario / Device,PENDING,PENDING,NOT_STARTED
+SC-02,SC,Obstacle Detection During Movement (P0),"perception,spatial-safety,voice","WP-05,WP-10",Scenario / Device,PENDING,PENDING,NOT_STARTED
+SC-03,SC,"Spatial Hazards: Stairs, Edges, Doors, Overhead & Glass (P0)","perception,spatial-safety,voice","WP-05,WP-10",Scenario / Device,PENDING,PENDING,NOT_STARTED
+SC-04,SC,Moving Objects & Static vs Dynamic Differentiation (P1),"perception,spatial-safety","WP-05,WP-10",Scenario / Device,PENDING,PENDING,NOT_STARTED
+SC-05,SC,Save Personal Object Reference Views & Attributes (P2),"memory,perception,adapters:persistence","WP-07A,WP-07B,WP-10",Scenario / Device,PENDING,PENDING,NOT_STARTED
+SC-06,SC,Search Personal Object with Last-Seen Time & Freshness (P2),"memory,perception,voice","WP-07B,WP-10",Scenario / Device,PENDING,PENDING,NOT_STARTED
+SC-07,SC,Consented Person Registration & Closed-Set Recognition (P3),"memory,adapters:persistence,voice","WP-07A,WP-07B,WP-10",Scenario / Device,PENDING,PENDING,NOT_STARTED
+SC-08,SC,Save & Recognize Known Place (P2),"memory,adapters:android","WP-07B,WP-10",Scenario / Device,PENDING,PENDING,NOT_STARTED
+SC-09,SC,Explore New Building & Incremental Place Memory (P1),"navigation,memory","WP-07B,WP-08,WP-10",Scenario / Device,PENDING,PENDING,NOT_STARTED
+SC-10,SC,On-Demand Text Reading / OCR (P1),"perception,voice","WP-05,WP-06,WP-10",Scenario / Device,PENDING,PENDING,NOT_STARTED
+SC-11,SC,Multi-Turn Voice Dialogue & Pronoun Resolution (P0 voice),"voice,agent","WP-06,WP-09,WP-10",Scenario / Device,PENDING,PENDING,NOT_STARTED
+SC-12,SC,Critical Failure / Ambiguity / Resource Pressure Handling (P0),"spatial-safety,core:coordination,adapters:android","WP-05,WP-06,WP-10",Scenario / Device,PENDING,PENDING,NOT_STARTED
+AT-01,AT,Obstacle Detection & Direction Alert,"spatial-safety,perception","WP-05,WP-10",Acceptance / Device,PENDING,PENDING,NOT_STARTED
+AT-02,AT,Distance Estimation & Uncertainty Disclosure,spatial-safety,"WP-05,WP-10",Acceptance / Device,PENDING,PENDING,NOT_STARTED
+AT-03,AT,Personal Object Search & Last-Seen Freshness,memory,"WP-07B,WP-10",Acceptance / Device,PENDING,PENDING,NOT_STARTED
+AT-04,AT,Closed-Set Person Recognition & Rejection on Doubt,memory,"WP-07B,WP-10",Acceptance / Device,PENDING,PENDING,NOT_STARTED
+AT-05,AT,Place Recognition Under Lighting/Viewpoint Changes,memory,"WP-07B,WP-10",Acceptance / Device,PENDING,PENDING,NOT_STARTED
+AT-06,AT,Indoor Navigation & Localization Loss Handling,"navigation,spatial-safety","WP-08,WP-10",Acceptance / Device,PENDING,PENDING,NOT_STARTED
+AT-07,AT,"Multi-Turn Voice Dialogue, Interruption & Noise",voice,"WP-06,WP-10",Acceptance / Device,PENDING,PENDING,NOT_STARTED
+AT-08,AT,"Resource Pressure, Thermal & Long Session Stability","core:coordination,adapters:android,adapters:ai-runtime","WP-04,WP-10",Acceptance / Device,PENDING,PENDING,NOT_STARTED
+AT-09,AT,Continuous Live Perception Continuity,"adapters:android,perception","WP-03,WP-05,WP-10",Acceptance / Device,PENDING,PENDING,NOT_STARTED
+AT-10,AT,Late/Stale Frame Management & Queue Bounding,"core:coordination,adapters:android","WP-02,WP-03,WP-05,WP-10",Acceptance / Device,PENDING,PENDING,NOT_STARTED
+AT-11,AT,Temporal Scene Change Tracking,"perception,core:coordination","WP-05,WP-10",Acceptance / Device,PENDING,PENDING,NOT_STARTED
+AT-12,AT,Speech & Alert Prioritization / Anti-Flooding,"voice,spatial-safety","WP-05,WP-06,WP-10",Acceptance / Device,PENDING,PENDING,NOT_STARTED
+AT-13,AT,"Camera Session Lifecycle, Interruption & Permission Revocation",adapters:android,"WP-03,WP-10",Acceptance / Device,PENDING,PENDING,NOT_STARTED
+AT-14,AT,Resource Pressure During Continuous Live Awareness,"core:coordination,spatial-safety","WP-04,WP-05,WP-10",Acceptance / Device,PENDING,PENDING,NOT_STARTED
+P2-INT-001,P2-INT,Detection + Tracking + Spatial + Safety + Speech,"perception,spatial-safety,voice",WP-05,Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-002,P2-INT,Camera Stop while multiple consumers active,"adapters:android,core:coordination",WP-03,Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-003,P2-INT,Safety Alert during normal voice dialogue,"spatial-safety,voice","WP-05,WP-06",Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-004,P2-INT,Object search during scene change,"memory,perception",WP-07B,Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-005,P2-INT,Microphone permission revocation during dialogue,"adapters:android,voice",WP-06,Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-006,P2-INT,Camera permission revocation during Live Awareness,"adapters:android,perception",WP-03,Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-007,P2-INT,Runtime failure and fallback attempt,"adapters:ai-runtime,core:coordination","WP-04,WP-05",Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-008,P2-INT,Memory Pressure during critical path execution,"core:coordination,spatial-safety","WP-04,WP-05",Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-009,P2-INT,Late result arriving after newer result,core:coordination,"WP-02,WP-05",Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-010,P2-INT,Process Death during personal data save,"adapters:android,adapters:persistence","WP-03,WP-07A",Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-011,P2-INT,TTS failure while preserving safety decision,"voice,spatial-safety",WP-06,Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-012,P2-INT,Memory Backend failure while perception continues,"adapters:persistence,perception",WP-07A,Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-013,P2-INT,Core functionality in Airplane Mode,"app,adapters:ai-runtime,adapters:persistence",WP-10,Integration / Device,PENDING,PENDING,NOT_STARTED
+P2-INT-014,P2-INT,Long session under thermal and memory pressure,"core:coordination,adapters:android,adapters:ai-runtime",WP-10,Integration / Device,PENDING,PENDING,NOT_STARTED
+P2-INT-015,P2-INT,Deleting registered person profile and all derived data,"memory,adapters:persistence","WP-07A,WP-07B",Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-016,P2-INT,"Sudden Process Death then restart (no assumed callbacks, reject old handles, restore confirmed durable state only)","adapters:android,core:coordination",WP-03,Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-017,P2-INT,Camera/Microphone permission revocation verifying real Android UID behavior and safe session recreation,adapters:android,WP-03,Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-018,P2-INT,Freshness/Completeness compatibility (PARTIAL not substituted for FRESH/STALE; decomposing composite states),"core:contracts,core:coordination",WP-02,Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-019,P2-INT,Event status schema validation (reject unknown/disallowed status without crashing or treating as success),"core:contracts,core:coordination",WP-02,Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-020,P2-INT,People consent revocation during active processing (halt matching and prevent late result identity leak),"memory,adapters:persistence",WP-07B,Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-021,P2-INT,"Deletion verification across DB, files, embeddings, vector index, and caches (DELETION_INCOMPLETE on single-store failure)","memory,adapters:persistence",WP-07A,Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-022,P2-INT,Object retrieval: Known item from new angle/lighting vs Unregistered item (measure false match and reject unregistered identity),memory,WP-07B,Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-023,P2-INT,Adapter boundary/architecture test (prevent Feature-to-Adapter imports and Android/Runtime/Room type leakage in Public APIs),"core:contracts,features,adapters",WP-01,Architecture / Integration,PENDING,PENDING,NOT_STARTED
+P2-INT-024,P2-INT,Late native inference after timeout/cancel (no early Buffer/Session release and no stale context update),"core:coordination,adapters:ai-runtime",WP-02,Integration,PENDING,PENDING,NOT_STARTED

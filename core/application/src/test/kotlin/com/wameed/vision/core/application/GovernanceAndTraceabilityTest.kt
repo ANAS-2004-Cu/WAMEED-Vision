@@ -1,0 +1,169 @@
+package com.wameed.vision.core.application
+
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertTrue
+import org.junit.jupiter.api.Test
+import java.io.File
+
+/**
+ * Automated WP-00 governance, ADR, open-decision, and traceability validation tests.
+ */
+class GovernanceAndTraceabilityTest {
+
+    private val repoRoot: File by lazy { locateRepoRoot() }
+
+    @Test
+    fun `traceability csv contains exact 117 canonical IDs with zero duplicates or gaps`() {
+        val csvFile = File(repoRoot, "docs/testing/traceability.csv")
+        assertTrue(csvFile.exists(), "docs/testing/traceability.csv must exist")
+
+        val lines = csvFile.readLines().filter { it.isNotBlank() }
+        assertTrue(lines.size > 1, "traceability.csv must contain header and data rows")
+
+        val expectedHeader = listOf(
+            "id",
+            "category",
+            "title",
+            "owning_logical_components",
+            "work_package",
+            "test_layer",
+            "test_id",
+            "evidence_artifact",
+            "status",
+        )
+        assertEquals(expectedHeader, parseCsvLine(lines.first()))
+
+        val dataRows = lines.drop(1).map { parseCsvLine(it) }
+        assertEquals(EXPECTED_TOTAL_ROWS, dataRows.size, "Expected exactly 117 traceability rows")
+
+        for ((index, row) in dataRows.withIndex()) {
+            assertEquals(expectedHeader.size, row.size, "Row ${index + 2} must have ${expectedHeader.size} columns")
+            assertTrue(row[0].isNotBlank(), "Row ${index + 2} has blank id")
+            assertTrue(row[2].isNotBlank(), "Row ${index + 2} has blank title")
+            assertTrue(row[3].isNotBlank(), "Row ${index + 2} has blank owning_logical_components")
+            assertTrue(row[4].isNotBlank(), "Row ${index + 2} has blank work_package")
+            assertEquals("NOT_STARTED", row[8], "WP-00 initial status must be NOT_STARTED for ${row[0]}")
+        }
+
+        val ids = dataRows.map { it[0] }
+        val uniqueIds = ids.toSet()
+        assertEquals(ids.size, uniqueIds.size, "Duplicate IDs found in traceability.csv")
+
+        val expectedIds = buildExpectedTraceabilityIds()
+        assertEquals(expectedIds.size, EXPECTED_TOTAL_ROWS)
+        assertEquals(expectedIds - uniqueIds, emptySet<String>(), "Missing canonical IDs in traceability.csv")
+        assertEquals(uniqueIds - expectedIds, emptySet<String>(), "Unexpected extra IDs in traceability.csv")
+    }
+
+    @Test
+    fun `adr index and individual ADR files cover ADR-001 through ADR-015`() {
+        val decisionsDir = File(repoRoot, "docs/decisions")
+        val indexFile = File(decisionsDir, "ADR-INDEX.md")
+        assertTrue(indexFile.exists(), "docs/decisions/ADR-INDEX.md must exist")
+        val indexContent = indexFile.readText()
+
+        val mdFiles = decisionsDir.listFiles { file -> file.isFile && file.extension == "md" }.orEmpty()
+        for (num in 1..ADR_COUNT) {
+            val adrId = "ADR-${num.toString().padStart(THREE_DIGITS, '0')}"
+            assertTrue(indexContent.contains(adrId), "$adrId missing from ADR-INDEX.md")
+            val matchingFile = mdFiles.firstOrNull { it.name.startsWith("$adrId-") || it.name == "$adrId.md" }
+            assertTrue(matchingFile != null, "Missing individual file for $adrId under docs/decisions")
+            assertTrue(matchingFile!!.readText().isNotBlank(), "$adrId file must not be blank")
+        }
+    }
+
+    @Test
+    fun `open decisions records P3-OD-01 through P3-OD-14 and Gradle Module Count`() {
+        val openDecisionsFile = File(repoRoot, "docs/implementation/OPEN_DECISIONS.md")
+        assertTrue(openDecisionsFile.exists(), "docs/implementation/OPEN_DECISIONS.md must exist")
+        val content = openDecisionsFile.readText()
+
+        assertTrue(content.contains("Gradle Module Count"), "OPEN_DECISIONS.md must record Gradle Module Count")
+        for (num in 1..OPEN_DECISION_COUNT) {
+            val odId = "P3-OD-${num.toString().padStart(TWO_DIGITS, '0')}"
+            assertTrue(content.contains(odId), "$odId missing from OPEN_DECISIONS.md")
+        }
+    }
+
+    @Test
+    fun `required WP-00 governance files exist and LICENSE remains deferred`() {
+        val requiredFiles = listOf(
+            "CONTRIBUTING.md",
+            "SECURITY.md",
+            "docs/product/PRS_BASELINE_SUMMARY.md",
+            "docs/architecture/MODULE_OWNERSHIP_MAP.md",
+            "docs/decisions/CHANGE_REQUEST_TEMPLATE.md",
+            "docs/contracts/README.md",
+            "docs/model-registry/README.md",
+            "docs/model-registry/MANIFEST_SCHEMA.md",
+            "docs/testing/DEFINITION_OF_DONE.md",
+            "docs/security-privacy/THREAT_MODEL_BASELINE.md",
+            "docs/implementation/RISK_REGISTER.md",
+        )
+
+        for (relativePath in requiredFiles) {
+            val file = File(repoRoot, relativePath)
+            assertTrue(file.exists() && file.readText().isNotBlank(), "Missing or empty governance file: $relativePath")
+        }
+
+        val licenseFile = File(repoRoot, "LICENSE")
+        assertFalse(licenseFile.exists(), "LICENSE must NOT be created while P3-OD-11 remains open")
+    }
+
+    private fun buildExpectedTraceabilityIds(): Set<String> {
+        val frIds = (1..FR_COUNT).map { "FR-${it.toString().padStart(THREE_DIGITS, '0')}" }
+        val scIds = (1..SC_COUNT).map { "SC-${it.toString().padStart(TWO_DIGITS, '0')}" }
+        val atIds = (1..AT_COUNT).map { "AT-${it.toString().padStart(TWO_DIGITS, '0')}" }
+        val intIds = (1..INT_COUNT).map { "P2-INT-${it.toString().padStart(THREE_DIGITS, '0')}" }
+        return (frIds + scIds + atIds + intIds).toSet()
+    }
+
+    private fun parseCsvLine(line: String): List<String> {
+        val fields = mutableListOf<String>()
+        val current = StringBuilder()
+        var inQuotes = false
+        var i = 0
+        while (i < line.length) {
+            val ch = line[i]
+            when {
+                ch == '"' && inQuotes && i + 1 < line.length && line[i + 1] == '"' -> {
+                    current.append('"')
+                    i++
+                }
+                ch == '"' -> inQuotes = !inQuotes
+                ch == ',' && !inQuotes -> {
+                    fields.add(current.toString())
+                    current.clear()
+                }
+                else -> current.append(ch)
+            }
+            i++
+        }
+        fields.add(current.toString())
+        return fields
+    }
+
+    private fun locateRepoRoot(): File {
+        var current: File? = File(System.getProperty("user.dir")).absoluteFile
+        while (current != null) {
+            if (File(current, "settings.gradle.kts").exists() && File(current, "gradle/libs.versions.toml").exists()) {
+                return current
+            }
+            current = current.parentFile
+        }
+        error("Unable to locate WAMEED-Vision repository root from ${System.getProperty("user.dir")}")
+    }
+
+    private companion object {
+        const val FR_COUNT = 67
+        const val SC_COUNT = 12
+        const val AT_COUNT = 14
+        const val INT_COUNT = 24
+        const val EXPECTED_TOTAL_ROWS = FR_COUNT + SC_COUNT + AT_COUNT + INT_COUNT
+        const val ADR_COUNT = 15
+        const val OPEN_DECISION_COUNT = 14
+        const val TWO_DIGITS = 2
+        const val THREE_DIGITS = 3
+    }
+}
