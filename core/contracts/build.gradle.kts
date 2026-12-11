@@ -4,6 +4,7 @@ plugins {
 
 dependencies {
     implementation(project(":core:common"))
+    implementation(libs.kotlinx.coroutines.core)
 
     testImplementation(libs.junit.jupiter.api)
     testImplementation(libs.junit.jupiter.params)

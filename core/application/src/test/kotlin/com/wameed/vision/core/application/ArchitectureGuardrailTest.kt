@@ -8,7 +8,7 @@ import java.io.File
 import javax.xml.parsers.DocumentBuilderFactory
 
 /**
- * Automated WP-01 architecture, manifest, and module documentation guardrail tests.
+ * Automated architecture, manifest, boundary leakage, and module documentation guardrail tests.
  */
 class ArchitectureGuardrailTest {
 
@@ -30,6 +30,7 @@ class ArchitectureGuardrailTest {
             "org.onnxruntime.",
             "com.google.ai.edge.litert.",
             "androidx.room.",
+            "com.wameed.vision.adapters.",
         )
 
         val forbiddenBuildTokens = listOf(
@@ -43,6 +44,7 @@ class ArchitectureGuardrailTest {
             "camerax",
             "mediapipe",
             "androidx.room",
+            ":adapters:",
         )
 
         for (module in pureCoreModules) {
@@ -53,17 +55,77 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
-    fun `module dependency graph matches WP-01 rules and has zero cycles`() {
+    fun `adapters android has zero runtime or db dependencies and leaks no platform types in public methods`() {
+        val adapterDir = moduleDir(":adapters:android")
+        val forbiddenAdapterBuildTokens = listOf(
+            "onnxruntime",
+            "litert",
+            "sherpa-onnx",
+            "sqlcipher",
+            "androidx.room",
+            ":features:",
+        )
+        assertNoForbiddenBuildTokens(
+            ":adapters:android",
+            File(adapterDir, "build.gradle.kts"),
+            forbiddenAdapterBuildTokens,
+        )
+
+        val mainKtDir = File(adapterDir, "src/main/kotlin")
+        val ktFiles = mainKtDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+        assertTrue(ktFiles.isNotEmpty(), ":adapters:android must contain Kotlin source files")
+        ktFiles.forEach(::assertNoPublicPlatformTypeLeaks)
+    }
+
+    private fun assertNoPublicPlatformTypeLeaks(ktFile: File) {
+        val leakedTokens = listOf("ImageProxy", "HardwareBuffer", "AudioRecord", "Context")
+        var inPublicTopLevelType = true
+        for ((lineIdx, rawLine) in ktFile.readLines().withIndex()) {
+            val trimmed = rawLine.trim()
+            if (isTopLevelTypeHeader(rawLine)) {
+                inPublicTopLevelType = !trimmed.startsWith("internal ") && !trimmed.startsWith("private ")
+            } else if (inPublicTopLevelType && isPublicMemberSignature(rawLine)) {
+                for (token in leakedTokens) {
+                    assertFalse(
+                        Regex("""\b$token\b""").containsMatchIn(trimmed),
+                        "Public API leak '$token' in ${ktFile.relativeTo(repoRoot)}:${lineIdx + 1}",
+                    )
+                }
+            }
+        }
+    }
+
+    private fun isTopLevelTypeHeader(rawLine: String): Boolean {
+        val trimmed = rawLine.trim()
+        val unindented = rawLine.isNotEmpty() && !rawLine[0].isWhitespace()
+        return unindented && Regex("""\b(class|interface|object|enum)\b""").containsMatchIn(trimmed)
+    }
+
+    private fun isPublicMemberSignature(rawLine: String): Boolean {
+        val indent = rawLine.indexOfFirst { !it.isWhitespace() }
+        if (indent != 0 && indent != FOUR_SPACES) return false
+        val trimmed = rawLine.trim()
+        val isMember = trimmed.startsWith("fun ") ||
+            trimmed.startsWith("override fun ") ||
+            trimmed.startsWith("val ") ||
+            trimmed.startsWith("override val ") ||
+            trimmed.startsWith("var ")
+        return isMember && !trimmed.startsWith("private ") && !trimmed.startsWith("internal ")
+    }
+
+    @Test
+    fun `module dependency graph matches WP-03 rules and has zero cycles`() {
         val modules = parseIncludedModules(File(repoRoot, "settings.gradle.kts"))
         val expectedModules = setOf(
             ":app",
+            ":adapters:android",
             ":core:common",
             ":core:contracts",
             ":core:domain",
             ":core:coordination",
             ":core:application",
         )
-        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare only the 6 WP-01 modules")
+        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare only the 7 WP-03 modules")
 
         val dependenciesByModule = modules.associateWith { module ->
             parseProjectDependencies(File(moduleDir(module), "build.gradle.kts"))
@@ -80,30 +142,40 @@ class ArchitectureGuardrailTest {
             setOf(":core:common", ":core:domain", ":core:coordination"),
             dependenciesByModule[":core:application"],
         )
+        assertEquals(
+            setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination"),
+            dependenciesByModule[":adapters:android"],
+        )
 
         assertNoCycles(dependenciesByModule)
     }
 
     @Test
-    fun `app AndroidManifest does not declare INTERNET permission`() {
-        val manifestFile = File(repoRoot, "app/src/main/AndroidManifest.xml")
-        assertTrue(manifestFile.exists(), "app/src/main/AndroidManifest.xml must exist")
-
-        val rawText = manifestFile.readText()
-        assertFalse(
-            rawText.contains("android.permission.INTERNET"),
-            "AndroidManifest.xml must NOT declare android.permission.INTERNET",
+    fun `android manifests do not declare INTERNET permission`() {
+        val manifestPaths = listOf(
+            "app/src/main/AndroidManifest.xml",
+            "adapters/android/src/main/AndroidManifest.xml",
         )
+        for (manifestPath in manifestPaths) {
+            val manifestFile = File(repoRoot, manifestPath)
+            assertTrue(manifestFile.exists(), "$manifestPath must exist")
 
-        val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(manifestFile)
-        val permissions = document.getElementsByTagName("uses-permission")
-        for (i in 0 until permissions.length) {
-            val attrs = permissions.item(i).attributes
-            val name = attrs?.getNamedItem("android:name")?.nodeValue
+            val rawText = manifestFile.readText()
             assertFalse(
-                name == "android.permission.INTERNET",
-                "Manifest uses-permission must not contain android.permission.INTERNET",
+                rawText.contains("android.permission.INTERNET"),
+                "$manifestPath must NOT declare android.permission.INTERNET",
             )
+
+            val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(manifestFile)
+            val permissions = document.getElementsByTagName("uses-permission")
+            for (i in 0 until permissions.length) {
+                val attrs = permissions.item(i).attributes
+                val name = attrs?.getNamedItem("android:name")?.nodeValue
+                assertFalse(
+                    name == "android.permission.INTERNET",
+                    "$manifestPath uses-permission must not contain android.permission.INTERNET",
+                )
+            }
         }
     }
 
@@ -222,5 +294,9 @@ class ArchitectureGuardrailTest {
         for (node in graph.keys) {
             dfs(node)
         }
+    }
+
+    private companion object {
+        const val FOUR_SPACES = 4
     }
 }

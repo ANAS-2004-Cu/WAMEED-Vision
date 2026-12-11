@@ -40,5 +40,9 @@ gradlePlugin {
             id = "wameed.android.application"
             implementationClass = "com.wameed.vision.buildlogic.AndroidApplicationConventionPlugin"
         }
+        register("wameedAndroidLibrary") {
+            id = "wameed.android.library"
+            implementationClass = "com.wameed.vision.buildlogic.AndroidLibraryConventionPlugin"
+        }
     }
 }

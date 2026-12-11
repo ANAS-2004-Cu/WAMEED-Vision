@@ -1,0 +1,4 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Pure platform gateway library; permissions are declared in :app. Zero INTERNET permission. -->
+</manifest>

@@ -24,6 +24,7 @@ dependencies {
     implementation(project(":core:domain"))
     implementation(project(":core:coordination"))
     implementation(project(":core:application"))
+    implementation(project(":adapters:android"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity)

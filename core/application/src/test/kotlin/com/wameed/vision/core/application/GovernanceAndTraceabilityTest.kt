@@ -42,11 +42,9 @@ class GovernanceAndTraceabilityTest {
             "IN_PROGRESS",
             "CONTRACT_VERIFIED",
             "VERIFIED_IN_CORE",
+            "HOST_VERIFIED_DEVICE_PENDING",
             "PASSED",
         )
-        val wp02CoreVerifiedIds = setOf("P2-INT-009", "P2-INT-018", "P2-INT-019", "P2-INT-024")
-        val rowsById = dataRows.associateBy { it[0] }
-
         for ((index, row) in dataRows.withIndex()) {
             assertEquals(expectedHeader.size, row.size, "Row ${index + 2} must have ${expectedHeader.size} columns")
             assertTrue(row[0].isNotBlank(), "Row ${index + 2} has blank id")
@@ -58,13 +56,7 @@ class GovernanceAndTraceabilityTest {
                 assertFalse(row[8] == "PASSED", "${row[0]} must not be marked PASSED before device/E2E gates")
             }
         }
-
-        for (verifiedId in wp02CoreVerifiedIds) {
-            val row = rowsById[verifiedId] ?: error("Missing $verifiedId in traceability.csv")
-            assertEquals("VERIFIED_IN_CORE", row[8], "$verifiedId must be VERIFIED_IN_CORE in WP-02")
-            assertFalse(row[6] == "PENDING" || row[6].isBlank(), "$verifiedId must record exact test_id")
-            assertFalse(row[7] == "PENDING" || row[7].isBlank(), "$verifiedId must record evidence_artifact")
-        }
+        assertWp02AndWp03TraceabilityStatuses(dataRows.associateBy { it[0] })
 
         val ids = dataRows.map { it[0] }
         val uniqueIds = ids.toSet()
@@ -129,6 +121,26 @@ class GovernanceAndTraceabilityTest {
 
         val licenseFile = File(repoRoot, "LICENSE")
         assertFalse(licenseFile.exists(), "LICENSE must NOT be created while P3-OD-11 remains open")
+    }
+
+    private fun assertWp02AndWp03TraceabilityStatuses(rowsById: Map<String, List<String>>) {
+        val wp02CoreVerifiedIds = setOf("P2-INT-009", "P2-INT-018", "P2-INT-019", "P2-INT-024")
+        val wp03HostVerifiedIds = setOf(
+            "FR-001", "FR-034", "FR-059", "FR-061", "FR-067",
+            "AT-09", "AT-10", "AT-13", "P2-INT-002", "P2-INT-006", "P2-INT-016", "P2-INT-017",
+        )
+        for (verifiedId in wp02CoreVerifiedIds) {
+            val row = rowsById[verifiedId] ?: error("Missing $verifiedId in traceability.csv")
+            assertEquals("VERIFIED_IN_CORE", row[8], "$verifiedId must be VERIFIED_IN_CORE in WP-02")
+            assertFalse(row[6] == "PENDING" || row[6].isBlank(), "$verifiedId must record exact test_id")
+            assertFalse(row[7] == "PENDING" || row[7].isBlank(), "$verifiedId must record evidence_artifact")
+        }
+        for (hostId in wp03HostVerifiedIds) {
+            val row = rowsById[hostId] ?: error("Missing $hostId in traceability.csv")
+            assertEquals("HOST_VERIFIED_DEVICE_PENDING", row[8], "$hostId must be HOST_VERIFIED_DEVICE_PENDING")
+            assertFalse(row[6] == "PENDING" || row[6].isBlank(), "$hostId must record exact test_id")
+            assertFalse(row[7] == "PENDING" || row[7].isBlank(), "$hostId must record evidence_artifact")
+        }
     }
 
     private fun buildExpectedTraceabilityIds(): Set<String> {

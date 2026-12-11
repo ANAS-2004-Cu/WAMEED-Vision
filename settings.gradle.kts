@@ -24,6 +24,7 @@ dependencyResolutionManagement {
 rootProject.name = "WAMEED-Vision"
 
 include(":app")
+include(":adapters:android")
 include(":core:common")
 include(":core:contracts")
 include(":core:domain")
