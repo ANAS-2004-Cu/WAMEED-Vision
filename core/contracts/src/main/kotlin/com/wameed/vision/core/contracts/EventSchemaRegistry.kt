@@ -52,6 +52,7 @@ class EventSchemaRegistry {
             wp05FeatureSchemas(observationStatuses).forEach(::register)
             wp06VoiceSchemas().forEach(::register)
             wp07aPersistenceSchemas().forEach(::register)
+            wp07bMemorySchemas().forEach(::register)
         }
 
         private fun baselineCoreSchemas(observationStatuses: Set<String>): List<EventSchemaDefinition> = listOf(
@@ -182,6 +183,45 @@ class EventSchemaRegistry {
                 supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
                 allowedStatuses = setOf("COMPLETED", "DELETION_INCOMPLETE", "FAILED"),
                 requiresValidity = false,
+            ),
+        )
+
+        private fun wp07bMemorySchemas(): List<EventSchemaDefinition> = listOf(
+            EventSchemaDefinition(
+                eventType = "memory.object.match.evaluated",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf(
+                    "UNIQUE_MATCH",
+                    "MULTIPLE_MATCHES",
+                    "NO_MATCH",
+                    "INSUFFICIENT_EVIDENCE",
+                    "ERROR",
+                ),
+                requiresValidity = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "memory.person.match.evaluated",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf(
+                    "UNIQUE_MATCH",
+                    "NO_MATCH",
+                    "INSUFFICIENT_EVIDENCE",
+                    "CONSENT_REVOKED",
+                    "ERROR",
+                ),
+                requiresValidity = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "memory.place.match.evaluated",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf(
+                    "UNIQUE_MATCH",
+                    "MULTIPLE_MATCHES",
+                    "NO_MATCH",
+                    "INSUFFICIENT_EVIDENCE",
+                    "ERROR",
+                ),
+                requiresValidity = true,
             ),
         )
     }

@@ -154,6 +154,7 @@ class ArchitectureGuardrailTest {
             ":features:perception" to "com.wameed.vision.features.perception.",
             ":features:spatial-safety" to "com.wameed.vision.features.spatialsafety.",
             ":features:voice" to "com.wameed.vision.features.voice.",
+            ":features:memory" to "com.wameed.vision.features.memory.",
         )
         val allForbiddenFeatureImports = listOf(
             "android.",
@@ -165,6 +166,7 @@ class ArchitectureGuardrailTest {
             "com.wameed.vision.features.spatialsafety.",
             "com.wameed.vision.features.perception.",
             "com.wameed.vision.features.voice.",
+            "com.wameed.vision.features.memory.",
         )
         val forbiddenTokens = listOf(
             "android.", "androidx.", "onnxruntime", "litert", "sherpa-onnx",
@@ -191,7 +193,7 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
-    fun `module dependency graph matches WP-07A rules and has zero cycles`() {
+    fun `module dependency graph matches WP-07B rules and has zero cycles`() {
         val modules = parseIncludedModules(File(repoRoot, "settings.gradle.kts"))
         val expectedModules = setOf(
             ":app",
@@ -201,18 +203,24 @@ class ArchitectureGuardrailTest {
             ":features:perception",
             ":features:spatial-safety",
             ":features:voice",
+            ":features:memory",
             ":core:common",
             ":core:contracts",
             ":core:domain",
             ":core:coordination",
             ":core:application",
         )
-        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare only the 12 WP-07A modules")
+        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare only the 13 WP-07B modules")
 
         val dependenciesByModule = modules.associateWith { module ->
             parseProjectDependencies(File(moduleDir(module), "build.gradle.kts"))
         }
+        assertCoreModuleDependencies(dependenciesByModule)
+        assertAdapterAndFeatureDependencies(dependenciesByModule)
+        assertNoCycles(dependenciesByModule)
+    }
 
+    private fun assertCoreModuleDependencies(dependenciesByModule: Map<String, Set<String>>) {
         assertEquals(emptySet<String>(), dependenciesByModule[":core:common"])
         assertEquals(setOf(":core:common"), dependenciesByModule[":core:contracts"])
         assertEquals(setOf(":core:common"), dependenciesByModule[":core:domain"])
@@ -224,32 +232,17 @@ class ArchitectureGuardrailTest {
             setOf(":core:common", ":core:domain", ":core:coordination"),
             dependenciesByModule[":core:application"],
         )
-        assertEquals(
-            setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination"),
-            dependenciesByModule[":adapters:android"],
-        )
-        assertEquals(
-            setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination"),
-            dependenciesByModule[":adapters:ai-runtime"],
-        )
-        assertEquals(
-            setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination"),
-            dependenciesByModule[":adapters:persistence"],
-        )
-        assertEquals(
-            setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination"),
-            dependenciesByModule[":features:perception"],
-        )
-        assertEquals(
-            setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination"),
-            dependenciesByModule[":features:spatial-safety"],
-        )
-        assertEquals(
-            setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination"),
-            dependenciesByModule[":features:voice"],
-        )
+    }
 
-        assertNoCycles(dependenciesByModule)
+    private fun assertAdapterAndFeatureDependencies(dependenciesByModule: Map<String, Set<String>>) {
+        val coreBase = setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination")
+        assertEquals(coreBase, dependenciesByModule[":adapters:android"])
+        assertEquals(coreBase, dependenciesByModule[":adapters:ai-runtime"])
+        assertEquals(coreBase, dependenciesByModule[":adapters:persistence"])
+        assertEquals(coreBase, dependenciesByModule[":features:perception"])
+        assertEquals(coreBase, dependenciesByModule[":features:spatial-safety"])
+        assertEquals(coreBase, dependenciesByModule[":features:voice"])
+        assertEquals(coreBase, dependenciesByModule[":features:memory"])
     }
 
     @Test

@@ -1,0 +1,80 @@
+package com.wameed.vision.core.application
+
+import com.wameed.vision.core.common.DeterministicIdGenerator
+import com.wameed.vision.core.common.ExecutionStatus
+import com.wameed.vision.core.common.FakeClock
+import com.wameed.vision.core.common.OperationOutcome
+import com.wameed.vision.core.common.SessionId
+import com.wameed.vision.core.coordination.DefaultBufferLeaseManager
+import com.wameed.vision.core.coordination.DefaultContextStore
+import com.wameed.vision.core.coordination.DefaultResourceScheduler
+import com.wameed.vision.core.coordination.DefaultTaskCoordinator
+import org.junit.jupiter.api.Assertions.assertEquals
+import org.junit.jupiter.api.Test
+
+class MemoryOrchestratorTest {
+
+    @Test
+    fun `executeMemoryQuery schedules interactive foreground task and returns summary`() {
+        val clock = FakeClock(initialMonotonicMs = 1_000L, initialWallClockMs = 10_000L)
+        val ids = DeterministicIdGenerator("memorch")
+        val scheduler = DefaultResourceScheduler(clock)
+        val coordinator = DefaultTaskCoordinator(
+            clock = clock,
+            scheduler = scheduler,
+            contextStore = DefaultContextStore(clock),
+            bufferLeaseManager = DefaultBufferLeaseManager(2, clock, ids),
+        )
+        val orchestrator = MemoryOrchestrator(clock, ids, coordinator) { cmd ->
+            OperationOutcome.completed(
+                MemorySearchSummary(
+                    domain = cmd.domain,
+                    matchStateName = "UNIQUE_MATCH",
+                    matchedId = "obj-keys-1",
+                    matchedLabel = "House Keys",
+                    confidenceScore = 0.91,
+                ),
+            )
+        }
+
+        val res = orchestrator.executeMemoryQuery(
+            MemorySearchCommand(
+                sessionId = SessionId("sess-1"),
+                profileIdValue = "user-a",
+                domain = MemoryQueryDomain.OBJECT_MEMORY,
+                queryText = "keys",
+            ),
+        )
+        assertEquals(ExecutionStatus.COMPLETED, res.executionStatus)
+        assertEquals("obj-keys-1", res.value?.matchedId)
+    }
+
+    @Test
+    fun `executeMemoryQuery rejects expired deadline cleanly`() {
+        val clock = FakeClock(initialMonotonicMs = 5_000L, initialWallClockMs = 10_000L)
+        val ids = DeterministicIdGenerator("memorch")
+        val scheduler = DefaultResourceScheduler(clock)
+        val coordinator = DefaultTaskCoordinator(
+            clock = clock,
+            scheduler = scheduler,
+            contextStore = DefaultContextStore(clock),
+            bufferLeaseManager = DefaultBufferLeaseManager(2, clock, ids),
+        )
+        val orchestrator = MemoryOrchestrator(clock, ids, coordinator) {
+            OperationOutcome.completed(
+                MemorySearchSummary(MemoryQueryDomain.OBJECT_MEMORY, "NO_MATCH", null, null, 0.0),
+            )
+        }
+
+        val res = orchestrator.executeMemoryQuery(
+            MemorySearchCommand(
+                sessionId = SessionId("sess-1"),
+                profileIdValue = "user-a",
+                domain = MemoryQueryDomain.OBJECT_MEMORY,
+                queryText = "wallet",
+                deadlineMonotonicMs = 4_000L,
+            ),
+        )
+        assertEquals(ExecutionStatus.REJECTED, res.executionStatus)
+    }
+}

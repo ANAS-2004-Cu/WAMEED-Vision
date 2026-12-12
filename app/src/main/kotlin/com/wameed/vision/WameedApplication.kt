@@ -19,6 +19,10 @@ import com.wameed.vision.adapters.persistence.PersistenceAdapterCollaborators
 import com.wameed.vision.adapters.persistence.TransactionalLocalPersistenceAdapter
 import com.wameed.vision.core.application.AwarenessFrameCommand
 import com.wameed.vision.core.application.LiveAwarenessVerticalSliceCoordinator
+import com.wameed.vision.core.application.MemoryOrchestrator
+import com.wameed.vision.core.application.MemoryQueryDomain
+import com.wameed.vision.core.application.MemorySearchCommand
+import com.wameed.vision.core.application.MemorySearchSummary
 import com.wameed.vision.core.application.VoiceInteractionOrchestrator
 import com.wameed.vision.core.application.VoiceTurnCommand
 import com.wameed.vision.core.application.VoiceTurnOutcomeSummary
@@ -29,11 +33,17 @@ import com.wameed.vision.core.common.OperationOutcome
 import com.wameed.vision.core.contracts.BufferLeaseManager
 import com.wameed.vision.core.contracts.EventSchemaRegistry
 import com.wameed.vision.core.contracts.EventValidator
+import com.wameed.vision.core.contracts.memory.ObjectMemoryPort
+import com.wameed.vision.core.contracts.memory.ObjectSearchQuery
+import com.wameed.vision.core.contracts.memory.PeopleMemoryPort
+import com.wameed.vision.core.contracts.memory.PlaceMemoryPort
+import com.wameed.vision.core.contracts.memory.PlaceRecognitionQuery
 import com.wameed.vision.core.contracts.persistence.ConsentRegistryPort
 import com.wameed.vision.core.contracts.persistence.CoordinatedDeletionPort
 import com.wameed.vision.core.contracts.persistence.EncryptionKeyProviderPort
 import com.wameed.vision.core.contracts.persistence.LocalMemoryPersistencePort
 import com.wameed.vision.core.contracts.persistence.LocalVectorIndexPort
+import com.wameed.vision.core.contracts.persistence.UserProfileId
 import com.wameed.vision.core.contracts.platform.AudioCaptureGateway
 import com.wameed.vision.core.contracts.platform.CameraFrameMetadata
 import com.wameed.vision.core.contracts.platform.CameraSessionGateway
@@ -60,6 +70,12 @@ import com.wameed.vision.core.coordination.EventRouter
 import com.wameed.vision.core.coordination.PrioritySpeechPolicyDispatcher
 import com.wameed.vision.core.coordination.ResourceScheduler
 import com.wameed.vision.core.coordination.TaskCoordinator
+import com.wameed.vision.features.memory.ConsentGatedPeopleMemoryService
+import com.wameed.vision.features.memory.DefaultObjectMemoryService
+import com.wameed.vision.features.memory.DefaultPlaceMemoryService
+import com.wameed.vision.features.memory.ObjectMemoryCollaborators
+import com.wameed.vision.features.memory.PeopleMemoryCollaborators
+import com.wameed.vision.features.memory.PlaceMemoryCollaborators
 import com.wameed.vision.features.perception.DefaultObjectDetectionService
 import com.wameed.vision.features.perception.LivePerceptionPipeline
 import com.wameed.vision.features.perception.PerceptionStageServices
@@ -130,6 +146,14 @@ class WameedApplication : Application() {
         private set
     lateinit var coordinatedDeletion: CoordinatedDeletionPort
         private set
+    lateinit var objectMemoryService: ObjectMemoryPort
+        private set
+    lateinit var peopleMemoryService: PeopleMemoryPort
+        private set
+    lateinit var placeMemoryService: PlaceMemoryPort
+        private set
+    lateinit var memoryOrchestrator: MemoryOrchestrator
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -159,6 +183,7 @@ class WameedApplication : Application() {
         speechPolicy = speech
         wirePlatformGateways(epochGuard)
         wirePersistenceFoundation()
+        wireMemoryFeatures()
         wireRuntimeAndSafetyPipeline()
     }
 
@@ -185,6 +210,93 @@ class WameedApplication : Application() {
         localVectorIndex = vector
         localMemoryPersistence = persistence
         coordinatedDeletion = persistence
+    }
+
+    private fun wireMemoryFeatures() {
+        objectMemoryService = DefaultObjectMemoryService(
+            ObjectMemoryCollaborators(
+                clock = clock,
+                idGenerator = idGenerator,
+                persistence = localMemoryPersistence,
+                deletionPort = coordinatedDeletion,
+                vectorIndex = localVectorIndex,
+                eventRouter = eventRouter,
+            ),
+        )
+        peopleMemoryService = ConsentGatedPeopleMemoryService(
+            PeopleMemoryCollaborators(
+                clock = clock,
+                idGenerator = idGenerator,
+                consentRegistry = consentRegistry,
+                persistence = localMemoryPersistence,
+                deletionPort = coordinatedDeletion,
+                vectorIndex = localVectorIndex,
+                eventRouter = eventRouter,
+            ),
+        )
+        placeMemoryService = DefaultPlaceMemoryService(
+            PlaceMemoryCollaborators(
+                clock = clock,
+                idGenerator = idGenerator,
+                persistence = localMemoryPersistence,
+                vectorIndex = localVectorIndex,
+                eventRouter = eventRouter,
+            ),
+        )
+        memoryOrchestrator = MemoryOrchestrator(clock, idGenerator, taskCoordinator, ::mapMemoryQuery)
+    }
+
+    private fun mapMemoryQuery(command: MemorySearchCommand): OperationOutcome<MemorySearchSummary> {
+        val profile = UserProfileId(command.profileIdValue)
+        val nowMs = clock.monotonicMillis()
+        return when (command.domain) {
+            MemoryQueryDomain.OBJECT_MEMORY -> when (
+                val res = objectMemoryService.searchHybrid(
+                    ObjectSearchQuery(profile, command.queryText, nowMonotonicMs = nowMs),
+                )
+            ) {
+                is AppResult.Failure -> OperationOutcome.failed(res.error)
+                is AppResult.Success -> OperationOutcome.completed(
+                    MemorySearchSummary(
+                        domain = command.domain,
+                        matchStateName = res.value.matchState.name,
+                        matchedId = res.value.matchedObject?.objectId,
+                        matchedLabel = res.value.matchedObject?.primaryLabel,
+                        confidenceScore = res.value.normalizedScore.toDouble(),
+                        fallbackDescription = res.value.fallbackCategoryDescription,
+                        lastSeenDescription = res.value.lastSeenObservation?.relativeDirection?.name,
+                        abstentionReason = res.value.abstentionReason,
+                    ),
+                )
+            }
+            MemoryQueryDomain.PEOPLE_MEMORY -> OperationOutcome.completed(
+                MemorySearchSummary(
+                    domain = command.domain,
+                    matchStateName = "INSUFFICIENT_EVIDENCE",
+                    matchedId = null,
+                    matchedLabel = null,
+                    confidenceScore = 0.0,
+                    abstentionReason = "PROBE_EMBEDDING_REQUIRED",
+                ),
+            )
+            MemoryQueryDomain.PLACE_MEMORY -> when (
+                val res = placeMemoryService.recognizePlace(
+                    PlaceRecognitionQuery(profile, floatArrayOf(), nowMonotonicMs = nowMs),
+                )
+            ) {
+                is AppResult.Failure -> OperationOutcome.failed(res.error)
+                is AppResult.Success -> OperationOutcome.completed(
+                    MemorySearchSummary(
+                        domain = command.domain,
+                        matchStateName = res.value.matchState.name,
+                        matchedId = res.value.matchedPlace?.placeId,
+                        matchedLabel = res.value.matchedPlace?.name,
+                        confidenceScore = res.value.confidence.score,
+                        abstentionReason = res.value.ambiguityNote,
+                    ),
+                )
+            }
+        }
     }
 
     private fun wirePlatformGateways(epochGuard: AndroidSessionEpochGuard) {
