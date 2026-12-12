@@ -53,6 +53,7 @@ class EventSchemaRegistry {
             wp06VoiceSchemas().forEach(::register)
             wp07aPersistenceSchemas().forEach(::register)
             wp07bMemorySchemas().forEach(::register)
+            wp08NavigationSchemas().forEach(::register)
         }
 
         private fun baselineCoreSchemas(observationStatuses: Set<String>): List<EventSchemaDefinition> = listOf(
@@ -219,6 +220,48 @@ class EventSchemaRegistry {
                     "MULTIPLE_MATCHES",
                     "NO_MATCH",
                     "INSUFFICIENT_EVIDENCE",
+                    "ERROR",
+                ),
+                requiresValidity = true,
+            ),
+        )
+
+        private fun wp08NavigationSchemas(): List<EventSchemaDefinition> = listOf(
+            EventSchemaDefinition(
+                eventType = "navigation.localization.updated",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf(
+                    "LOCALIZED_CONFIRMED",
+                    "LOCALIZED_DEGRADED",
+                    "AMBIGUOUS_CORRIDOR",
+                    "FLOOR_TRANSITION_UNCERTAIN",
+                    "LOCALIZATION_LOST",
+                    "UNMAPPED_ENVIRONMENT",
+                    "ERROR",
+                ),
+                requiresValidity = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "navigation.guidance.issued",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf(
+                    "GUIDANCE_ISSUED",
+                    "HOLD_SAFETY_OVERRIDE",
+                    "HOLD_UNCERTAIN",
+                    "RELOCALIZATION_REQUIRED",
+                    "ARRIVED",
+                    "ERROR",
+                ),
+                requiresValidity = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "navigation.localization.lost",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf(
+                    "AMBIGUOUS_CORRIDOR",
+                    "FLOOR_TRANSITION_UNCERTAIN",
+                    "LOCALIZATION_LOST",
+                    "SESSION_INVALIDATED",
                     "ERROR",
                 ),
                 requiresValidity = true,

@@ -23,6 +23,9 @@ import com.wameed.vision.core.application.MemoryOrchestrator
 import com.wameed.vision.core.application.MemoryQueryDomain
 import com.wameed.vision.core.application.MemorySearchCommand
 import com.wameed.vision.core.application.MemorySearchSummary
+import com.wameed.vision.core.application.NavigationGuidanceCommand
+import com.wameed.vision.core.application.NavigationGuidanceSummary
+import com.wameed.vision.core.application.NavigationOrchestrator
 import com.wameed.vision.core.application.VoiceInteractionOrchestrator
 import com.wameed.vision.core.application.VoiceTurnCommand
 import com.wameed.vision.core.application.VoiceTurnOutcomeSummary
@@ -31,6 +34,7 @@ import com.wameed.vision.core.common.Clock
 import com.wameed.vision.core.common.IdGenerator
 import com.wameed.vision.core.common.OperationOutcome
 import com.wameed.vision.core.contracts.BufferLeaseManager
+import com.wameed.vision.core.contracts.CoordinateFrame
 import com.wameed.vision.core.contracts.EventSchemaRegistry
 import com.wameed.vision.core.contracts.EventValidator
 import com.wameed.vision.core.contracts.memory.ObjectMemoryPort
@@ -38,6 +42,9 @@ import com.wameed.vision.core.contracts.memory.ObjectSearchQuery
 import com.wameed.vision.core.contracts.memory.PeopleMemoryPort
 import com.wameed.vision.core.contracts.memory.PlaceMemoryPort
 import com.wameed.vision.core.contracts.memory.PlaceRecognitionQuery
+import com.wameed.vision.core.contracts.navigation.CoordinateTransformApproval
+import com.wameed.vision.core.contracts.navigation.IndoorNavigationPort
+import com.wameed.vision.core.contracts.navigation.NavigationGuidanceRequest
 import com.wameed.vision.core.contracts.persistence.ConsentRegistryPort
 import com.wameed.vision.core.contracts.persistence.CoordinatedDeletionPort
 import com.wameed.vision.core.contracts.persistence.EncryptionKeyProviderPort
@@ -76,6 +83,10 @@ import com.wameed.vision.features.memory.DefaultPlaceMemoryService
 import com.wameed.vision.features.memory.ObjectMemoryCollaborators
 import com.wameed.vision.features.memory.PeopleMemoryCollaborators
 import com.wameed.vision.features.memory.PlaceMemoryCollaborators
+import com.wameed.vision.features.navigation.IndoorLocalizationEstimator
+import com.wameed.vision.features.navigation.KnownPlaceGraphRouter
+import com.wameed.vision.features.navigation.NavigationServiceCollaborators
+import com.wameed.vision.features.navigation.SafetyGatedNavigationService
 import com.wameed.vision.features.perception.DefaultObjectDetectionService
 import com.wameed.vision.features.perception.LivePerceptionPipeline
 import com.wameed.vision.features.perception.PerceptionStageServices
@@ -154,6 +165,10 @@ class WameedApplication : Application() {
         private set
     lateinit var memoryOrchestrator: MemoryOrchestrator
         private set
+    lateinit var indoorNavigationService: IndoorNavigationPort
+        private set
+    lateinit var navigationOrchestrator: NavigationOrchestrator
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -184,6 +199,7 @@ class WameedApplication : Application() {
         wirePlatformGateways(epochGuard)
         wirePersistenceFoundation()
         wireMemoryFeatures()
+        wireNavigationFeature()
         wireRuntimeAndSafetyPipeline()
     }
 
@@ -244,6 +260,55 @@ class WameedApplication : Application() {
             ),
         )
         memoryOrchestrator = MemoryOrchestrator(clock, idGenerator, taskCoordinator, ::mapMemoryQuery)
+    }
+
+    private fun wireNavigationFeature() {
+        indoorNavigationService = SafetyGatedNavigationService(
+            NavigationServiceCollaborators(
+                clock = clock,
+                idGenerator = idGenerator,
+                estimator = IndoorLocalizationEstimator(),
+                router = KnownPlaceGraphRouter(),
+                contextStore = contextStore,
+                eventRouter = eventRouter,
+                speechPolicy = speechPolicy,
+            ),
+        )
+        navigationOrchestrator = NavigationOrchestrator(clock, idGenerator, taskCoordinator, ::mapNavigationCommand)
+    }
+
+    private fun mapNavigationCommand(command: NavigationGuidanceCommand): OperationOutcome<NavigationGuidanceSummary> {
+        val nowMs = clock.monotonicMillis()
+        val res = indoorNavigationService.evaluateGuidance(
+            NavigationGuidanceRequest(
+                sessionId = command.sessionId,
+                profileId = UserProfileId(command.profileIdValue),
+                placeId = command.placeId,
+                destinationRegionId = command.destinationRegionId,
+                observedLandmarks = command.observedLandmarks,
+                motionSample = sensorGateway.latestMotionSample.value,
+                coordinateTransform = CoordinateTransformApproval(
+                    sourceFrame = CoordinateFrame.DEVICE_FRAME,
+                    targetFrame = CoordinateFrame.LOCAL_WORLD_FRAME,
+                    isCalibrated = true,
+                ),
+                nowMonotonicMs = nowMs,
+            ),
+        )
+        return when (res) {
+            is AppResult.Failure -> OperationOutcome.failed(res.error)
+            is AppResult.Success -> OperationOutcome.completed(
+                NavigationGuidanceSummary(
+                    placeId = res.value.placeId,
+                    localizationStatusName = res.value.localization.status.name,
+                    actionName = res.value.action.name,
+                    safetyApproved = res.value.safetyApproved,
+                    remainingStepsCount = res.value.remainingSteps.size,
+                    safetyOverrideReason = res.value.safetyOverrideReason,
+                    uncertaintyReasons = res.value.localization.uncertaintyReasons,
+                ),
+            )
+        }
     }
 
     private fun mapMemoryQuery(command: MemorySearchCommand): OperationOutcome<MemorySearchSummary> {

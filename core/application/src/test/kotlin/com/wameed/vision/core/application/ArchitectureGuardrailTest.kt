@@ -155,6 +155,7 @@ class ArchitectureGuardrailTest {
             ":features:spatial-safety" to "com.wameed.vision.features.spatialsafety.",
             ":features:voice" to "com.wameed.vision.features.voice.",
             ":features:memory" to "com.wameed.vision.features.memory.",
+            ":features:navigation" to "com.wameed.vision.features.navigation.",
         )
         val allForbiddenFeatureImports = listOf(
             "android.",
@@ -167,6 +168,7 @@ class ArchitectureGuardrailTest {
             "com.wameed.vision.features.perception.",
             "com.wameed.vision.features.voice.",
             "com.wameed.vision.features.memory.",
+            "com.wameed.vision.features.navigation.",
         )
         val forbiddenTokens = listOf(
             "android.", "androidx.", "onnxruntime", "litert", "sherpa-onnx",
@@ -193,7 +195,7 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
-    fun `module dependency graph matches WP-07B rules and has zero cycles`() {
+    fun `module dependency graph matches WP-08 rules and has zero cycles`() {
         val modules = parseIncludedModules(File(repoRoot, "settings.gradle.kts"))
         val expectedModules = setOf(
             ":app",
@@ -204,13 +206,14 @@ class ArchitectureGuardrailTest {
             ":features:spatial-safety",
             ":features:voice",
             ":features:memory",
+            ":features:navigation",
             ":core:common",
             ":core:contracts",
             ":core:domain",
             ":core:coordination",
             ":core:application",
         )
-        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare only the 13 WP-07B modules")
+        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare only the 14 WP-08 modules")
 
         val dependenciesByModule = modules.associateWith { module ->
             parseProjectDependencies(File(moduleDir(module), "build.gradle.kts"))
@@ -243,6 +246,7 @@ class ArchitectureGuardrailTest {
         assertEquals(coreBase, dependenciesByModule[":features:spatial-safety"])
         assertEquals(coreBase, dependenciesByModule[":features:voice"])
         assertEquals(coreBase, dependenciesByModule[":features:memory"])
+        assertEquals(coreBase, dependenciesByModule[":features:navigation"])
     }
 
     @Test

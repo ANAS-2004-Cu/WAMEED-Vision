@@ -128,7 +128,8 @@ class GovernanceAndTraceabilityTest {
         val wp02CoreVerifiedIds = setOf("P2-INT-009", "P2-INT-018", "P2-INT-019", "P2-INT-024")
         val hostVerifiedPendingIds = setOf(
             "FR-001", "FR-002", "FR-003", "FR-004", "FR-005", "FR-006", "FR-007", "FR-008",
-            "FR-009", "FR-010", "FR-011", "FR-019", "FR-020", "FR-021", "FR-022", "FR-023",
+            "FR-009", "FR-010", "FR-011", "FR-012", "FR-013", "FR-014", "FR-015", "FR-016",
+            "FR-017", "FR-018", "FR-019", "FR-020", "FR-021", "FR-022", "FR-023",
             "FR-024", "FR-025", "FR-026", "FR-027", "FR-028", "FR-029", "FR-030", "FR-031",
             "FR-032", "FR-033", "FR-034", "FR-035", "FR-036", "FR-037", "FR-038", "FR-039",
             "FR-040", "FR-041",
@@ -136,7 +137,7 @@ class GovernanceAndTraceabilityTest {
             "FR-059", "FR-060", "FR-061", "FR-062", "FR-064", "FR-065", "FR-067",
             "SC-01", "SC-02", "SC-03", "SC-04", "SC-05", "SC-06", "SC-07", "SC-08", "SC-09",
             "SC-10", "SC-11", "SC-12",
-            "AT-01", "AT-02", "AT-03", "AT-04", "AT-05", "AT-07", "AT-08", "AT-09", "AT-10",
+            "AT-01", "AT-02", "AT-03", "AT-04", "AT-05", "AT-06", "AT-07", "AT-08", "AT-09", "AT-10",
             "AT-11", "AT-12", "AT-13", "AT-14",
             "P2-INT-002", "P2-INT-006", "P2-INT-013", "P2-INT-014", "P2-INT-016", "P2-INT-017",
         )

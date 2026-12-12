@@ -28,6 +28,7 @@ dependencies {
     implementation(project(":features:spatial-safety"))
     implementation(project(":features:voice"))
     implementation(project(":features:memory"))
+    implementation(project(":features:navigation"))
     implementation(project(":adapters:android"))
     implementation(project(":adapters:ai-runtime"))
     implementation(project(":adapters:persistence"))
