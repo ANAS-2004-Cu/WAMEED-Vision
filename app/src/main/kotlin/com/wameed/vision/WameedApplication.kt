@@ -84,6 +84,7 @@ import com.wameed.vision.core.coordination.EventRouter
 import com.wameed.vision.core.coordination.InMemoryIdempotencyStore
 import com.wameed.vision.core.coordination.PrioritySpeechPolicyDispatcher
 import com.wameed.vision.core.coordination.ResourceScheduler
+import com.wameed.vision.core.coordination.SerializedSpeechPlaybackCoordinator
 import com.wameed.vision.core.coordination.TaskCoordinator
 import com.wameed.vision.features.agent.AgentCollaborators
 import com.wameed.vision.features.agent.AgentContextBuilder
@@ -112,6 +113,8 @@ import com.wameed.vision.features.voice.VoicePipelineEngines
 import com.wameed.vision.presentation.ExecutionSystemActivityConsole
 import com.wameed.vision.presentation.WameedAccessibilityStateHolder
 import java.util.UUID
+import java.util.concurrent.ExecutorService
+import java.util.concurrent.Executors
 
 /**
  * Composition root shell for WAMEED-Vision.
@@ -130,6 +133,9 @@ class WameedApplication : Application() {
         private set
     lateinit var bufferLeaseManager: BufferLeaseManager
         private set
+    private val speechPromotionExecutor: ExecutorService = Executors.newSingleThreadExecutor { runnable ->
+        Thread(runnable, "wameed-speech-promotion").apply { isDaemon = true }
+    }
     lateinit var contextStore: ContextStore
         private set
     lateinit var eventRouter: EventRouter
@@ -157,6 +163,8 @@ class WameedApplication : Application() {
     lateinit var liveAwarenessCoordinator: LiveAwarenessVerticalSliceCoordinator
         private set
     lateinit var ttsEngine: TtsEnginePort
+        private set
+    lateinit var speechPlaybackCoordinator: SerializedSpeechPlaybackCoordinator
         private set
     lateinit var voiceInteractionOrchestrator: VoiceInteractionOrchestrator
         private set
@@ -530,6 +538,8 @@ class WameedApplication : Application() {
                 ttsEngine = ttsEngine,
                 executionConsole = executionConsole,
                 accessibilityStateHolder = accessibilityStateHolder,
+                promotionExecutor = speechPromotionExecutor,
+                playbackCoordinator = speechPlaybackCoordinator,
             ),
         )
         liveAwarenessCoordinator = buildVerticalCoordinator()
@@ -540,6 +550,8 @@ class WameedApplication : Application() {
         val systemTts = AndroidSystemTtsAdapter(this, clock)
         val systemAsr = AndroidOfflineSpeechRecognizerAdapter(this, clock, idGenerator)
         ttsEngine = systemTts
+        val sharedPlaybackCoordinator = SerializedSpeechPlaybackCoordinator(clock, speechPolicy, systemTts)
+        speechPlaybackCoordinator = sharedPlaybackCoordinator
         offlineAsrAdapter = systemAsr
         val voicePipeline = VoiceInteractionPipeline(
             clock = clock,
@@ -555,6 +567,8 @@ class WameedApplication : Application() {
                 dialogueStateMachine = MultiTurnDialogueStateMachine(clock, idGenerator),
                 speechPolicy = speechPolicy,
                 eventRouter = eventRouter,
+                promotionExecutor = speechPromotionExecutor,
+                playbackCoordinator = sharedPlaybackCoordinator,
             ),
         )
         voiceInteractionOrchestrator = VoiceInteractionOrchestrator(

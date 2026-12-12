@@ -124,6 +124,7 @@ class LiteRtObjectDetectorAdapter internal constructor(
         val inputBuffer: ByteBuffer,
         val inputSizePx: Int,
         val isFloatInput: Boolean,
+        val inferenceLock: Any = Any(),
     )
 
     override val engineType: RuntimeEngineType = RuntimeEngineType.LITERT
@@ -193,30 +194,52 @@ class LiteRtObjectDetectorAdapter internal constructor(
             is AppResult.Failure -> interpResult
             is AppResult.Success -> {
                 val interpreter = interpResult.value
-                runCatching { interpreter.allocateTensors() }
-                val inShape = interpreter.inputTensorShape()
-                val resolvedSize = inShape.getOrNull(1)?.takeIf { it > 0 } ?: config.inputSize
-                val isFloatInput = interpreter.inputTensorDataType() == DataType.FLOAT32
-                val channelMultiplier = if (isFloatInput) FLOAT_BYTES else 1
-                val inputSizeBytes = resolvedSize * resolvedSize * RGB_CHANNELS * channelMultiplier
-                val handle = ModelSessionHandle(
-                    sessionToken = idGenerator.nextOperationId(),
-                    modelId = manifest.modelId,
-                    engineType = RuntimeEngineType.LITERT,
-                    accelerator = AcceleratorType.CPU,
-                    priorityClass = priorityClass,
-                    estimatedRamMb = manifest.estimatedPeakRamMb,
-                    isClosed = false,
+                runCatching {
+                    interpreter.allocateTensors()
+                    val inShape = interpreter.inputTensorShape()
+                    require(
+                        inShape.size == INPUT_TENSOR_RANK &&
+                            inShape[0] == SINGLE_BATCH && inShape[1] > 0 && inShape[1] == inShape[2] &&
+                            inShape.last() == RGB_CHANNELS,
+                    ) { "Unsupported detector input shape ${inShape.contentToString()}" }
+                    require(interpreter.outputTensorCount() >= MIN_DETECTION_OUTPUTS) {
+                        "Detector model has too few output tensors"
+                    }
+                    val resolvedSize = inShape[1]
+                    val isFloatInput = interpreter.inputTensorDataType() == DataType.FLOAT32
+                    val channelMultiplier = if (isFloatInput) FLOAT_BYTES else 1
+                    val inputSizeBytes = resolvedSize * resolvedSize * RGB_CHANNELS * channelMultiplier
+                    val handle = ModelSessionHandle(
+                        sessionToken = idGenerator.nextOperationId(),
+                        modelId = manifest.modelId,
+                        engineType = RuntimeEngineType.LITERT,
+                        accelerator = AcceleratorType.CPU,
+                        priorityClass = priorityClass,
+                        estimatedRamMb = manifest.estimatedPeakRamMb,
+                        isClosed = false,
+                    )
+                    sessions[handle.sessionToken.value] = LoadedSession(
+                        handle = handle,
+                        interpreter = interpreter,
+                        labels = CocoLabelsCatalog.extractLabelsFromTfliteZip(modelBytes),
+                        inputBuffer = ByteBuffer.allocateDirect(inputSizeBytes).order(ByteOrder.nativeOrder()),
+                        inputSizePx = resolvedSize,
+                        isFloatInput = isFloatInput,
+                    )
+                    handle
+                }.fold(
+                    onSuccess = { AppResult.Success(it) },
+                    onFailure = { error ->
+                        runCatching { interpreter.close() }
+                        AppResult.Failure(
+                            litertError(
+                                "LITERT_MODEL_INITIALIZATION_FAILED",
+                                error.message ?: "Could not initialize detector tensors",
+                                clock.monotonicMillis(),
+                            ),
+                        )
+                    },
                 )
-                sessions[handle.sessionToken.value] = LoadedSession(
-                    handle = handle,
-                    interpreter = interpreter,
-                    labels = CocoLabelsCatalog.extractLabelsFromTfliteZip(modelBytes),
-                    inputBuffer = ByteBuffer.allocateDirect(inputSizeBytes).order(ByteOrder.nativeOrder()),
-                    inputSizePx = resolvedSize,
-                    isFloatInput = isFloatInput,
-                )
-                AppResult.Success(handle)
             }
         }
     }
@@ -227,23 +250,28 @@ class LiteRtObjectDetectorAdapter internal constructor(
     ): AppResult<RuntimeInferenceOutput> {
         val loaded = sessions[session.sessionToken.value]
         val nowMs = clock.monotonicMillis()
-        val frame = stagedFrameRef.get()
         return when {
             loaded == null || session.isClosed -> AppResult.Failure(
                 litertError("LITERT_SESSION_CLOSED", "Session ${session.modelId} unavailable", nowMs),
             )
-            frame == null || (input.bufferId != null && frame.bufferId != input.bufferId) -> AppResult.Success(
-                RuntimeInferenceOutput(
-                    operationId = input.operationId,
-                    modelId = loaded.handle.modelId,
-                    executedEngine = RuntimeEngineType.LITERT,
-                    executedAccelerator = loaded.handle.accelerator,
-                    isDegradedFallback = false,
-                    scores = input.features,
-                ),
-            )
             else -> runCatching {
-                runDetectorOnFrame(loaded, frame, input)
+                synchronized(loaded.inferenceLock) {
+                    if (sessions[session.sessionToken.value] !== loaded || session.isClosed) {
+                        error("LITERT_SESSION_CLOSED")
+                    }
+                    val frame = stagedFrameRef.get()
+                    if (frame == null || (input.bufferId != null && frame.bufferId != input.bufferId)) {
+                        degradedFrameOutput(
+                            loaded,
+                            input,
+                            if (frame == null) "DETECTOR_FRAME_UNAVAILABLE" else "DETECTOR_FRAME_ID_MISMATCH",
+                        )
+                    } else if (!stagedFrameRef.compareAndSet(frame, null)) {
+                        degradedFrameOutput(loaded, input, "DETECTOR_FRAME_CONSUMED")
+                    } else {
+                        runDetectorOnFrame(loaded, frame, input)
+                    }
+                }
             }.fold(
                 onSuccess = { AppResult.Success(it) },
                 onFailure = { err ->
@@ -254,9 +282,26 @@ class LiteRtObjectDetectorAdapter internal constructor(
         }
     }
 
+    private fun degradedFrameOutput(
+        loaded: LoadedSession,
+        input: RuntimeInferenceInput,
+        reason: String,
+    ): RuntimeInferenceOutput = RuntimeInferenceOutput(
+        operationId = input.operationId,
+        modelId = loaded.handle.modelId,
+        executedEngine = RuntimeEngineType.LITERT,
+        executedAccelerator = loaded.handle.accelerator,
+        isDegradedFallback = true,
+        fallbackReasonCode = reason,
+    )
+
     override fun unload(session: ModelSessionHandle): AppResult<Unit> {
         val removed = sessions.remove(session.sessionToken.value)
-        runCatching { removed?.interpreter?.close() }
+        if (removed != null) {
+            synchronized(removed.inferenceLock) {
+                runCatching { removed.interpreter.close() }
+            }
+        }
         return AppResult.Success(Unit)
     }
 
@@ -408,6 +453,9 @@ class LiteRtObjectDetectorAdapter internal constructor(
         private const val FLOAT_BYTES = 4
         private const val BOX_TENSOR_RANK = 3
         private const val VECTOR_TENSOR_RANK = 2
+        private const val INPUT_TENSOR_RANK = 4
+        private const val SINGLE_BATCH = 1
+        private const val MIN_DETECTION_OUTPUTS = 4
         private const val BOX_COORDS = 4
         private const val NORMALIZED_COEFF_EPSILON = 1.5f
 

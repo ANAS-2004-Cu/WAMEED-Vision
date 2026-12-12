@@ -214,6 +214,28 @@ interface TtsEnginePort : OutboundPort {
 
     fun speak(directive: SpeechDirective): AppResult<TtsPlaybackOutcome>
 
+    /**
+     * Starts playback and reports terminal playback state. Implementations without asynchronous
+     * completion reporting retain the synchronous behavior through this default implementation.
+     */
+    fun speak(
+        directive: SpeechDirective,
+        onPlaybackFinished: (TtsPlaybackOutcome) -> Unit,
+    ): AppResult<TtsPlaybackOutcome> = speak(directive).also { result ->
+        when (result) {
+            is AppResult.Success -> onPlaybackFinished(result.value)
+            is AppResult.Failure -> onPlaybackFinished(
+                TtsPlaybackOutcome(
+                    messageId = directive.messageId,
+                    availabilityState = availabilityState.value,
+                    spoken = false,
+                    interrupted = false,
+                    failureError = result.error,
+                ),
+            )
+        }
+    }
+
     fun stopImmediately(reason: String)
 }
 

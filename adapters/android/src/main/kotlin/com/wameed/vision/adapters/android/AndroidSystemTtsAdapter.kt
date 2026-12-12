@@ -15,7 +15,10 @@ import com.wameed.vision.core.contracts.voice.TtsPlaybackOutcome
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.ConcurrentHashMap
 import java.util.Locale
+
+private const val DEFAULT_TTS_MAX_INPUT_LENGTH = 4_000
 
 internal interface SystemTtsBackend {
     fun initialize(onReady: (TtsAvailabilityState) -> Unit)
@@ -23,6 +26,8 @@ internal interface SystemTtsBackend {
     fun speak(text: String, utteranceId: String, flushQueue: Boolean): Boolean
     fun stop()
     fun shutdown()
+    fun setPlaybackCompletionListener(listener: (String, Boolean, Boolean) -> Unit) = Unit
+    fun maxInputLength(): Int = DEFAULT_TTS_MAX_INPUT_LENGTH
 }
 
 internal class RealAndroidTtsBackend(
@@ -33,6 +38,8 @@ internal class RealAndroidTtsBackend(
     private var engine: TextToSpeech? = null
     @Volatile
     private var ready = false
+    @Volatile
+    private var playbackCompletionListener: (String, Boolean, Boolean) -> Unit = { _, _, _ -> }
 
     override fun initialize(onReady: (TtsAvailabilityState) -> Unit) {
         runCatching {
@@ -45,6 +52,21 @@ internal class RealAndroidTtsBackend(
                     onReady(probeAvailability())
                 }
             }
+            engine?.setOnUtteranceProgressListener(object : android.speech.tts.UtteranceProgressListener() {
+                override fun onStart(utteranceId: String?) = Unit
+
+                override fun onDone(utteranceId: String?) {
+                    utteranceId?.let { playbackCompletionListener(it, true, false) }
+                }
+
+                override fun onError(utteranceId: String?) {
+                    utteranceId?.let { playbackCompletionListener(it, false, false) }
+                }
+
+                override fun onStop(utteranceId: String?, interrupted: Boolean) {
+                    utteranceId?.let { playbackCompletionListener(it, false, interrupted) }
+                }
+            })
         }.onFailure {
             ready = false
             onReady(TtsAvailabilityState.DEGRADED_NO_EGYPTIAN_OFFLINE_VOICE)
@@ -64,6 +86,8 @@ internal class RealAndroidTtsBackend(
         }.getOrDefault(false)
     }
 
+    override fun maxInputLength(): Int = TextToSpeech.getMaxSpeechInputLength()
+
     override fun stop() {
         runCatching { engine?.stop() }
     }
@@ -72,6 +96,10 @@ internal class RealAndroidTtsBackend(
         runCatching { engine?.shutdown() }
         engine = null
         ready = false
+    }
+
+    override fun setPlaybackCompletionListener(listener: (String, Boolean, Boolean) -> Unit) {
+        playbackCompletionListener = listener
     }
 
     private fun probeAvailability(): TtsAvailabilityState {
@@ -115,6 +143,12 @@ class AndroidSystemTtsAdapter internal constructor(
     private val backend: SystemTtsBackend,
 ) : TtsEnginePort {
 
+    private data class PendingPlayback(
+        val directive: SpeechDirective,
+        val callback: (TtsPlaybackOutcome) -> Unit,
+        val chunkIds: List<String>,
+    )
+
     constructor(
         context: Context,
         clock: Clock,
@@ -125,12 +159,14 @@ class AndroidSystemTtsAdapter internal constructor(
 
     private val _availabilityState = MutableStateFlow(TtsAvailabilityState.DEGRADED_NO_EGYPTIAN_OFFLINE_VOICE)
     override val availabilityState: StateFlow<TtsAvailabilityState> = _availabilityState.asStateFlow()
+    private val pendingPlaybacks = ConcurrentHashMap<String, PendingPlayback>()
 
     @Volatile
     var lastStoppedReason: String? = null
         private set
 
     init {
+        backend.setPlaybackCompletionListener(::onPlaybackFinished)
         backend.initialize { probed ->
             _availabilityState.value = probed
         }
@@ -146,32 +182,99 @@ class AndroidSystemTtsAdapter internal constructor(
 
     override fun speak(directive: SpeechDirective): AppResult<TtsPlaybackOutcome> {
         val currentAvailability = _availabilityState.value
-        val nowMs = clock.monotonicMillis()
         if (currentAvailability == TtsAvailabilityState.DEGRADED_NO_EGYPTIAN_OFFLINE_VOICE ||
             currentAvailability == TtsAvailabilityState.UNAVAILABLE
         ) {
-            return AppResult.Failure(ttsUnavailableError(directive, nowMs))
+            return AppResult.Failure(ttsUnavailableError(directive, clock.monotonicMillis()))
         }
+        return startPlayback(directive, currentAvailability) { }
+    }
+
+    override fun speak(
+        directive: SpeechDirective,
+        onPlaybackFinished: (TtsPlaybackOutcome) -> Unit,
+    ): AppResult<TtsPlaybackOutcome> {
+        val currentAvailability = _availabilityState.value
+        val nowMs = clock.monotonicMillis()
+        return if (currentAvailability == TtsAvailabilityState.DEGRADED_NO_EGYPTIAN_OFFLINE_VOICE ||
+            currentAvailability == TtsAvailabilityState.UNAVAILABLE
+        ) {
+            AppResult.Failure(ttsUnavailableError(directive, nowMs))
+        } else {
+            startPlayback(directive, currentAvailability, onPlaybackFinished)
+        }
+    }
+
+    private fun startPlayback(
+        directive: SpeechDirective,
+        currentAvailability: TtsAvailabilityState,
+        onPlaybackFinished: (TtsPlaybackOutcome) -> Unit,
+    ): AppResult<TtsPlaybackOutcome> {
+        val utteranceId = directive.messageId.value
+        val chunks = splitForTts(directive.textPayload, backend.maxInputLength())
+        val chunkIds = chunks.indices.map { index ->
+            if (chunks.size == 1) utteranceId else "$utteranceId:$index"
+        }
+        val pending = PendingPlayback(directive, onPlaybackFinished, chunkIds)
+        chunkIds.forEach { pendingPlaybacks[it] = pending }
         val flush = directive.priorityClass == SpeechPriorityClass.CRITICAL_SAFETY_ALERT ||
             directive.priorityClass == SpeechPriorityClass.HIGH_PRIORITY_SAFETY_UPDATE
-        val spoken = backend.speak(directive.textPayload, directive.messageId.value, flush)
-        return if (spoken) {
-            AppResult.Success(
-                TtsPlaybackOutcome(
-                    messageId = directive.messageId,
-                    availabilityState = currentAvailability,
-                    spoken = true,
-                    interrupted = false,
-                ),
-            )
-        } else {
-            AppResult.Failure(ttsUnavailableError(directive, nowMs))
+        val accepted = chunks.indices.all { index ->
+            backend.speak(chunks[index], chunkIds[index], flushQueue = flush && index == 0)
         }
+        if (!accepted) {
+            chunkIds.forEach { pendingPlaybacks.remove(it, pending) }
+            return AppResult.Failure(ttsUnavailableError(directive, clock.monotonicMillis()))
+        }
+        return AppResult.Success(
+            TtsPlaybackOutcome(
+                messageId = directive.messageId,
+                availabilityState = currentAvailability,
+                spoken = true,
+                interrupted = false,
+            ),
+        )
     }
 
     override fun stopImmediately(reason: String) {
         lastStoppedReason = reason
         backend.stop()
+        pendingPlaybacks.values.toSet().forEach { pending ->
+            pending.chunkIds.forEach { pendingPlaybacks.remove(it, pending) }
+            runCatching {
+                pending.callback(
+                    TtsPlaybackOutcome(
+                        messageId = pending.directive.messageId,
+                        availabilityState = _availabilityState.value,
+                        spoken = false,
+                        interrupted = true,
+                    ),
+                )
+            }
+        }
+    }
+
+    private fun onPlaybackFinished(utteranceId: String, succeeded: Boolean, interrupted: Boolean) {
+        val pending = pendingPlaybacks[utteranceId] ?: return
+        if (succeeded && !interrupted && utteranceId != pending.chunkIds.last()) {
+            pendingPlaybacks.remove(utteranceId, pending)
+            return
+        }
+        pending.chunkIds.forEach { pendingPlaybacks.remove(it, pending) }
+        val error = if (!succeeded && !interrupted) {
+            ttsUnavailableError(pending.directive, clock.monotonicMillis())
+        } else {
+            null
+        }
+        pending.callback(
+            TtsPlaybackOutcome(
+                messageId = pending.directive.messageId,
+                availabilityState = _availabilityState.value,
+                spoken = succeeded,
+                interrupted = interrupted,
+                failureError = error,
+            ),
+        )
     }
 
     private fun ttsUnavailableError(directive: SpeechDirective, nowMs: Long): DomainError = DomainError(
@@ -189,5 +292,23 @@ class AndroidSystemTtsAdapter internal constructor(
     companion object {
         private const val MIN_RATE = 0.5f
         private const val MAX_RATE = 2.0f
+
+        internal fun splitForTts(text: String, maxLength: Int): List<String> {
+            require(maxLength > 0)
+            if (text.length <= maxLength) return listOf(text)
+            val result = ArrayList<String>()
+            var start = 0
+            while (start < text.length) {
+                var end = minOf(start + maxLength, text.length)
+                if (end < text.length) {
+                    val boundary = text.lastIndexOf(' ', end - 1).takeIf { it >= start }
+                    if (boundary != null) end = boundary + 1
+                }
+                if (end == start) end = minOf(start + maxLength, text.length)
+                result += text.substring(start, end)
+                start = end
+            }
+            return result
+        }
     }
 }

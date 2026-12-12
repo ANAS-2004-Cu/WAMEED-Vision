@@ -1,10 +1,12 @@
 package com.wameed.vision.adapters.android
 
+import android.annotation.TargetApi
 import android.Manifest
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.speech.RecognitionListener
@@ -57,24 +59,31 @@ class AndroidOfflineSpeechRecognizerAdapter(
         onError: (DomainError) -> Unit,
     ) {
         val nowMs = clock.monotonicMillis()
-        if (!hasAudioPermission()) {
-            onError(asrError("RECORD_AUDIO_PERMISSION_DENIED", ErrorCategory.PERMISSION_ERROR, nowMs))
-        } else {
-            mainHandler.post {
-                if (!SpeechRecognizer.isRecognitionAvailable(appContext)) {
-                    onError(asrError("OFFLINE_SPEECH_RECOGNIZER_UNAVAILABLE", ErrorCategory.RESOURCE_ERROR, nowMs))
-                } else {
-                    launchSpeechRecognizer(onRecognized, onError)
+        when {
+            !hasAudioPermission() -> onError(
+                asrError("RECORD_AUDIO_PERMISSION_DENIED", ErrorCategory.PERMISSION_ERROR, nowMs),
+            )
+            Build.VERSION.SDK_INT < Build.VERSION_CODES.S -> onError(
+                asrError("ON_DEVICE_ASR_API_UNAVAILABLE", ErrorCategory.RESOURCE_ERROR, nowMs),
+            )
+            else -> {
+                mainHandler.post {
+                    if (!SpeechRecognizer.isOnDeviceRecognitionAvailable(appContext)) {
+                        onError(asrError("ON_DEVICE_ASR_UNAVAILABLE", ErrorCategory.RESOURCE_ERROR, nowMs))
+                    } else {
+                        launchSpeechRecognizer(onRecognized, onError)
+                    }
                 }
             }
         }
     }
 
+    @TargetApi(Build.VERSION_CODES.S)
     private fun launchSpeechRecognizer(
         onRecognized: (String) -> Unit,
         onError: (DomainError) -> Unit,
     ) {
-        val sr = recognizer ?: SpeechRecognizer.createSpeechRecognizer(appContext).also { recognizer = it }
+        val sr = recognizer ?: SpeechRecognizer.createOnDeviceSpeechRecognizer(appContext).also { recognizer = it }
         sr.setRecognitionListener(createListener(onRecognized, onError))
         val intent = Intent(RecognizerIntent.ACTION_RECOGNIZE_SPEECH).apply {
             putExtra(RecognizerIntent.EXTRA_LANGUAGE_MODEL, RecognizerIntent.LANGUAGE_MODEL_FREE_FORM)

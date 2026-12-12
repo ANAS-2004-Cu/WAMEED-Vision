@@ -164,6 +164,7 @@ class DefaultTaskCoordinator(
                     entry.state = if (succeeded) TaskState.COMPLETED else TaskState.FAILED
                     entry.terminalError = if (succeeded) null else error
                     entry.lastTransitionMonotonicMs = nowMs
+                    fencedTaskIds.add(taskId)
                     releaseAndPromoteLocked(taskId, nowMs)
                     AppResult.Success(entry.toRecord())
                 }
@@ -279,13 +280,14 @@ class DefaultTaskCoordinator(
     companion object {
         private val FINAL_TASK_STATES = setOf(
             TaskState.COMPLETED,
+            TaskState.PARTIAL,
+            TaskState.FAILED,
             TaskState.CANCELLED,
             TaskState.TIMED_OUT,
             TaskState.REJECTED,
         )
         private val TERMINAL_OR_CANCELLING_STATES = FINAL_TASK_STATES + setOf(
             TaskState.CANCELLATION_REQUESTED,
-            TaskState.FAILED,
         )
     }
 }

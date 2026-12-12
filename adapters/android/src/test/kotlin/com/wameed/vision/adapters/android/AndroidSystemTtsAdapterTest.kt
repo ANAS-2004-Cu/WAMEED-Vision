@@ -7,6 +7,7 @@ import com.wameed.vision.core.common.OperationId
 import com.wameed.vision.core.contracts.speech.SpeechDirective
 import com.wameed.vision.core.contracts.speech.SpeechPriorityClass
 import com.wameed.vision.core.contracts.voice.TtsAvailabilityState
+import com.wameed.vision.core.contracts.voice.TtsPlaybackOutcome
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -14,10 +15,21 @@ import org.junit.Test
 class AndroidSystemTtsAdapterTest {
 
     @Test
+    fun `long TTS input is split at whitespace without dropping text`() {
+        val source = "احذر من العائق القريب. ".repeat(40)
+        val chunks = AndroidSystemTtsAdapter.splitForTts(source, maxLength = 64)
+
+        assertTrue(chunks.size > 1)
+        assertTrue(chunks.all { it.length <= 64 })
+        assertEquals(source, chunks.joinToString(separator = ""))
+    }
+
+    @Test
     fun `tts stays honestly degraded until offline arabic or fallback voice initializes`() {
         val clock = FakeClock(initialMonotonicMs = T_NOW)
         var capturedFlush = false
         var initCallback: ((TtsAvailabilityState) -> Unit)? = null
+        var playbackCompletion: ((String, Boolean, Boolean) -> Unit)? = null
         val backend = object : SystemTtsBackend {
             override fun initialize(onReady: (TtsAvailabilityState) -> Unit) {
                 initCallback = onReady
@@ -32,6 +44,9 @@ class AndroidSystemTtsAdapterTest {
 
             override fun stop() = Unit
             override fun shutdown() = Unit
+            override fun setPlaybackCompletionListener(listener: (String, Boolean, Boolean) -> Unit) {
+                playbackCompletion = listener
+            }
         }
 
         val adapter = AndroidSystemTtsAdapter(clock, backend)
@@ -54,6 +69,13 @@ class AndroidSystemTtsAdapterTest {
         val spokenRes = adapter.speak(alertDirective)
         assertTrue(spokenRes is AppResult.Success)
         assertTrue(capturedFlush)
+
+        var completed: TtsPlaybackOutcome? = null
+        assertTrue(adapter.speak(alertDirective) { completed = it } is AppResult.Success)
+        assertEquals(null, completed)
+        playbackCompletion?.invoke(alertDirective.messageId.value, true, false)
+        assertTrue(completed?.spoken == true)
+        assertTrue(completed?.interrupted == false)
 
         adapter.stopImmediately("barge_in")
         assertEquals("barge_in", adapter.lastStoppedReason)

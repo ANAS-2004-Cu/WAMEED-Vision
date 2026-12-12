@@ -50,6 +50,22 @@ data class SpeechDirective(
 }
 
 /**
+ * Callback notified whenever a previously [SpeechMessageState.QUEUED] directive is promoted
+ * to [SpeechMessageState.STARTED] after an active higher-priority or prior directive ends.
+ */
+fun interface SpeechPromotionListener {
+    fun onDirectivePromoted(directive: SpeechDirective)
+}
+
+/**
+ * Callback notified whenever a previously [SpeechMessageState.QUEUED] directive is discarded
+ * (expired, duplicate-suppressed, or cancelled while queued) without entering playback.
+ */
+fun interface SpeechDiscardListener {
+    fun onDirectiveDiscarded(directive: SpeechDirective, finalState: SpeechMessageState)
+}
+
+/**
  * Priority, interruption, deduplication, and expiration contract for speech delivery (`P2-INT-003`).
  */
 interface SpeechPolicyPort : Port {
@@ -60,6 +76,36 @@ interface SpeechPolicyPort : Port {
     fun cancelNormalSpeechByUser()
 
     fun markActiveCompleted()
+
+    /**
+     * Completes the currently active directive only if its [SpeechDirective.messageId] matches
+     * [messageId], preventing callers from clearing another component's or preempting alert's directive.
+     */
+    fun completeIfActive(messageId: OperationId): Boolean {
+        if (activeDirective().value?.messageId != messageId) return false
+        markActiveCompleted()
+        return true
+    }
+
+    /**
+     * Cancels the currently active directive (e.g., on TTS failure, expiration, or cooldown skip)
+     * only if its [SpeechDirective.messageId] matches [messageId], without removing queued
+     * directives.
+     *
+     * Concrete implementations supporting targeted cancellation must override this method; the
+     * safe default returns `false` without mutating active or queued directives.
+     */
+    fun cancelIfActive(messageId: OperationId): Boolean = false
+
+    /**
+     * Registers a listener notified when a queued directive is promoted to [SpeechMessageState.STARTED].
+     */
+    fun registerPromotionListener(listener: SpeechPromotionListener): AutoCloseable = AutoCloseable { }
+
+    /**
+     * Registers a listener notified when a queued directive is discarded from the queue without playing.
+     */
+    fun registerDiscardListener(listener: SpeechDiscardListener): AutoCloseable = AutoCloseable { }
 
     fun messageStates(): StateFlow<Map<OperationId, SpeechMessageState>>
 

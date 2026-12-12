@@ -41,6 +41,7 @@ import com.wameed.vision.core.contracts.voice.VoiceTurnRequest
 import com.wameed.vision.core.coordination.DefaultContextStore
 import com.wameed.vision.core.coordination.DefaultEventRouter
 import com.wameed.vision.core.coordination.PrioritySpeechPolicyDispatcher
+import com.wameed.vision.core.coordination.SerializedSpeechPlaybackCoordinator
 import com.wameed.vision.core.domain.SafetyDecisionRecord
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -50,6 +51,10 @@ import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertNull
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
 
 class VoiceInteractionPipelineTest {
 
@@ -168,9 +173,123 @@ class VoiceInteractionPipelineTest {
             outcome.value?.ttsOutcome?.availabilityState,
         )
         assertFalse(outcome.value?.ttsOutcome?.spoken ?: true)
+        assertEquals(SpeechMessageState.CANCELLED, outcome.value?.speechState)
+        assertNull(h.speechPolicy.activeDirective().value)
         assertEquals("TTS_EGYPTIAN_OFFLINE_VOICE_UNAVAILABLE", outcome.error?.errorCode)
         assertEquals(SafetyDecisionState.HAZARD_DETECTED, contextStore.currentSafetyDecision().decisionState)
         assertEquals(HazardSeverity.CRITICAL, contextStore.currentSafetyDecision().severity)
+    }
+
+    @Test
+    fun `consecutive failed TTS and exception turns mark CANCELLED and subsequent turn speaks cleanly`() {
+        val h = createHarness(ttsAvailability = TtsAvailabilityState.DEGRADED_NO_EGYPTIAN_OFFLINE_VOICE)
+        val convId = CorrelationId("conv-tts-seq")
+
+        repeat(3) {
+            h.clock.advanceBy(500L)
+            val failedTurn = h.pipeline.handleVoiceTurn(h.turnRequest(convId, "فين المفاتيح؟"))
+            assertEquals(ExecutionStatus.PARTIAL, failedTurn.executionStatus)
+            assertEquals(SpeechMessageState.CANCELLED, failedTurn.value?.speechState)
+            assertFalse(failedTurn.value?.ttsOutcome?.spoken ?: true)
+            assertNull(h.speechPolicy.activeDirective().value)
+        }
+
+        // Throwing TTS engine also settles CANCELLED and clears active directive
+        h.tts.throwOnSpeak = true
+        h.clock.advanceBy(500L)
+        val exceptionTurn = h.pipeline.handleVoiceTurn(h.turnRequest(convId, "فين المفاتيح؟"))
+        assertEquals(ExecutionStatus.PARTIAL, exceptionTurn.executionStatus)
+        assertEquals(SpeechMessageState.CANCELLED, exceptionTurn.value?.speechState)
+        assertEquals("TTS_PLAYBACK_EXCEPTION", exceptionTurn.error?.errorCode)
+        assertNull(h.speechPolicy.activeDirective().value)
+
+        // Recover TTS -> next turn starts and completes cleanly
+        h.tts.throwOnSpeak = false
+        h.tts.setAvailability(TtsAvailabilityState.READY_VERIFIED_OFFLINE)
+        h.clock.advanceBy(500L)
+        val recoveredTurn = h.pipeline.handleVoiceTurn(h.turnRequest(convId, "فين المفاتيح؟"))
+        assertEquals(ExecutionStatus.COMPLETED, recoveredTurn.executionStatus)
+        assertEquals(SpeechMessageState.COMPLETED, recoveredTurn.value?.speechState)
+        assertTrue(recoveredTurn.value?.ttsOutcome?.spoken == true)
+        assertNull(h.speechPolicy.activeDirective().value)
+    }
+
+    @Test
+    fun `expired queued dialogue is cleared from pendingQueuedDialogue without interruptByUser`() {
+        val h = createHarness()
+        val safetyAlert = SpeechDirective(
+            messageId = OperationId("saf-hold"),
+            correlationId = CorrelationId("saf-hold-c"),
+            priorityClass = SpeechPriorityClass.CRITICAL_SAFETY_ALERT,
+            interruptible = false,
+            deduplicationKey = "hold-alert",
+            textPayload = "Hazard ahead.",
+            createdAtMonotonicMs = 1_000L,
+            validUntilMonotonicMs = 20_000L,
+        )
+        assertEquals(SpeechMessageState.STARTED, (h.speechPolicy.submit(safetyAlert) as AppResult.Success).value)
+
+        val queuedOutcome = h.pipeline.handleVoiceTurn(
+            h.turnRequest(CorrelationId("conv-exp"), "فين المفاتيح؟"),
+        )
+        assertEquals(ExecutionStatus.COMPLETED, queuedOutcome.executionStatus)
+        assertEquals(SpeechMessageState.QUEUED, queuedOutcome.value?.speechState)
+        assertEquals(1, h.pipeline.pendingQueuedCount)
+
+        // Advance past 10s dialogue TTL and finish safety alert -> discard listener cleans map without interruptByUser
+        h.clock.advanceBy(11_000L)
+        assertTrue(h.speechPolicy.completeIfActive(safetyAlert.messageId))
+        val expiredEntries = h.speechPolicy.messageStates().value.values.count { it == SpeechMessageState.EXPIRED }
+        assertEquals(1, expiredEntries)
+        assertEquals(0, h.pipeline.pendingQueuedCount)
+        assertNull(h.speechPolicy.activeDirective().value)
+    }
+
+    @Test
+    fun `direct STARTED dialogue preempted before playbackLock never invokes TTS behind safety alert`() {
+        val pausedDialogueLatch = CountDownLatch(1)
+        val releaseDialogueLatch = CountDownLatch(1)
+        val h = createHarness { coord, speech, tts, _ ->
+            SerializedSpeechPlaybackCoordinator(coord, speech, tts) { incoming ->
+                if (incoming.priorityClass == SpeechPriorityClass.USER_COMMAND_DIALOGUE) {
+                    pausedDialogueLatch.countDown()
+                    releaseDialogueLatch.await(2L, TimeUnit.SECONDS)
+                }
+            }
+        }
+        val bg = Executors.newSingleThreadExecutor()
+        try {
+            val turnFuture = bg.submit<com.wameed.vision.core.common.OperationOutcome<*>> {
+                h.pipeline.handleVoiceTurn(h.turnRequest(CorrelationId("conv-race"), "فين المفاتيح؟"))
+            }
+            assertTrue(pausedDialogueLatch.await(2L, TimeUnit.SECONDS))
+
+            val dialogueId = h.speechPolicy.activeDirective().value!!.messageId
+            val alert = SpeechDirective(
+                messageId = OperationId("saf-preempt"),
+                correlationId = CorrelationId("saf-preempt-c"),
+                priorityClass = SpeechPriorityClass.CRITICAL_SAFETY_ALERT,
+                interruptible = false,
+                deduplicationKey = "stairs-race",
+                textPayload = "Stairs ahead.",
+                createdAtMonotonicMs = 1_000L,
+                validUntilMonotonicMs = 5_000L,
+            )
+            assertEquals(
+                SpeechMessageState.STARTED,
+                (h.speechPolicy.interruptActiveForCriticalAlert(alert) as AppResult.Success).value,
+            )
+            assertTrue(h.playbackCoordinator.speakIfEligible(alert).spoken)
+
+            releaseDialogueLatch.countDown()
+            turnFuture.get(2L, TimeUnit.SECONDS)
+            assertEquals(listOf(alert.messageId), h.tts.spokenMessageIds.toList())
+            assertEquals(SpeechMessageState.INTERRUPTED, h.speechPolicy.messageStates().value[dialogueId])
+            assertEquals(SpeechMessageState.COMPLETED, h.speechPolicy.messageStates().value[alert.messageId])
+            assertNull(h.speechPolicy.activeDirective().value)
+        } finally {
+            bg.shutdownNow()
+        }
     }
 
     private fun asrResult(
@@ -192,6 +311,14 @@ class VoiceInteractionPipelineTest {
     private fun createHarness(
         ttsAvailability: TtsAvailabilityState = TtsAvailabilityState.READY_VERIFIED_OFFLINE,
         revokePermissionAfterAsr: Boolean = false,
+        playbackFactory: (
+            FakeClock,
+            PrioritySpeechPolicyDispatcher,
+            FakeTtsEngine,
+            DeterministicIdGenerator,
+        ) -> SerializedSpeechPlaybackCoordinator = { clock, policy, tts, _ ->
+            SerializedSpeechPlaybackCoordinator(clock, policy, tts)
+        },
     ): TestHarness {
         val clock = FakeClock(initialMonotonicMs = 1_000L)
         val ids = DeterministicIdGenerator("vp")
@@ -202,6 +329,7 @@ class VoiceInteractionPipelineTest {
         val speechPolicy = PrioritySpeechPolicyDispatcher(clock)
         val router = DefaultEventRouter(clock, EventValidator(EventSchemaRegistry.withDefaultSchemas(), clock))
         val tts = FakeTtsEngine(clock, ttsAvailability)
+        val playbackCoordinator = playbackFactory(clock, speechPolicy, tts, ids)
         val asr = object : AsrEnginePort {
             override fun transcribe(segment: VadSegment): AppResult<AsrTranscriptionResult> {
                 if (revokePermissionAfterAsr) audio.onPermissionRevoked()
@@ -246,9 +374,11 @@ class VoiceInteractionPipelineTest {
             clock = clock,
             idGenerator = ids,
             engines = VoicePipelineEngines(audio, vad, asr, tts),
-            collaborators = VoicePipelineCollaborators(parser, dialogue, speechPolicy, router),
+            collaborators = VoicePipelineCollaborators(
+                parser, dialogue, speechPolicy, router, playbackCoordinator = playbackCoordinator,
+            ),
         )
-        return TestHarness(clock, ids, sessionId, parser, speechPolicy, tts, pipeline)
+        return TestHarness(clock, ids, sessionId, parser, speechPolicy, playbackCoordinator, tts, pipeline)
     }
 
     private fun TestHarness.turnRequest(convId: CorrelationId, hint: String): VoiceTurnRequest = VoiceTurnRequest(
@@ -272,6 +402,7 @@ class VoiceInteractionPipelineTest {
         val sessionId: SessionId,
         val parser: RuleBasedMultilingualIntentParser,
         val speechPolicy: PrioritySpeechPolicyDispatcher,
+        val playbackCoordinator: SerializedSpeechPlaybackCoordinator,
         val tts: FakeTtsEngine,
         val pipeline: VoiceInteractionPipeline,
     )
@@ -305,13 +436,22 @@ class VoiceInteractionPipelineTest {
         private val clock: FakeClock,
         availability: TtsAvailabilityState,
     ) : TtsEnginePort {
-        override val availabilityState: StateFlow<TtsAvailabilityState> = MutableStateFlow(availability).asStateFlow()
+        private val mutableAvailability = MutableStateFlow(availability)
+        override val availabilityState: StateFlow<TtsAvailabilityState> = mutableAvailability.asStateFlow()
+        val spokenMessageIds = CopyOnWriteArrayList<OperationId>()
+        var throwOnSpeak: Boolean = false
         var lastStoppedReason: String? = null
             private set
 
+        fun setAvailability(next: TtsAvailabilityState) {
+            mutableAvailability.value = next
+        }
+
         override fun speak(directive: SpeechDirective): AppResult<TtsPlaybackOutcome> {
+            if (throwOnSpeak) error("TTS native synthesizer crashed")
             val state = availabilityState.value
             return if (state == TtsAvailabilityState.READY_VERIFIED_OFFLINE) {
+                spokenMessageIds.add(directive.messageId)
                 AppResult.Success(TtsPlaybackOutcome(directive.messageId, state, spoken = true, interrupted = false))
             } else {
                 AppResult.Failure(

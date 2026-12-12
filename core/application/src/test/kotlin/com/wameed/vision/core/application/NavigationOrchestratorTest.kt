@@ -3,14 +3,18 @@ package com.wameed.vision.core.application
 import com.wameed.vision.core.common.DeterministicIdGenerator
 import com.wameed.vision.core.common.ExecutionStatus
 import com.wameed.vision.core.common.FakeClock
+import com.wameed.vision.core.common.IdGenerator
 import com.wameed.vision.core.common.OperationOutcome
 import com.wameed.vision.core.common.SessionId
+import com.wameed.vision.core.common.TaskId
 import com.wameed.vision.core.coordination.DefaultBufferLeaseManager
 import com.wameed.vision.core.coordination.DefaultContextStore
 import com.wameed.vision.core.coordination.DefaultResourceScheduler
 import com.wameed.vision.core.coordination.DefaultTaskCoordinator
+import com.wameed.vision.core.coordination.TaskState
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
+import org.junit.jupiter.api.Assertions.assertThrows
 import org.junit.jupiter.api.Test
 
 class NavigationOrchestratorTest {
@@ -78,5 +82,48 @@ class NavigationOrchestratorTest {
             ),
         )
         assertEquals(ExecutionStatus.REJECTED, res.executionStatus)
+    }
+
+    @Test
+    fun `supports sequential navigation guidance requests and frees slots on exception`() {
+        val clock = FakeClock(initialMonotonicMs = 1_000L, initialWallClockMs = 10_000L)
+        val ids = DeterministicIdGenerator("navseq")
+        var lastTaskId: TaskId? = null
+        val trackingIds = object : IdGenerator {
+            override fun nextId(): String = ids.nextId()
+            override fun nextTaskId(): TaskId = ids.nextTaskId().also { lastTaskId = it }
+        }
+        val scheduler = DefaultResourceScheduler(clock)
+        val coordinator = DefaultTaskCoordinator(
+            clock = clock,
+            scheduler = scheduler,
+            contextStore = DefaultContextStore(clock),
+            bufferLeaseManager = DefaultBufferLeaseManager(2, clock, ids),
+        )
+        var throwError = false
+        val orchestrator = NavigationOrchestrator(clock, trackingIds, coordinator) { cmd ->
+            if (throwError) error("route error")
+            OperationOutcome.completed(
+                NavigationGuidanceSummary(cmd.placeId, "LOCALIZED_CONFIRMED", "CONTINUE_STRAIGHT", true, 1),
+            )
+        }
+
+        for (i in 1..6) {
+            val out = orchestrator.requestGuidance(
+                NavigationGuidanceCommand(SessionId("sess-nav"), "user-a", "place-$i", "kitchen"),
+            )
+            assertEquals(ExecutionStatus.COMPLETED, out.executionStatus)
+            assertEquals(TaskState.COMPLETED, coordinator.stateOf(lastTaskId!!))
+        }
+        assertEquals(0, scheduler.activeTaskCount())
+
+        throwError = true
+        assertThrows(IllegalStateException::class.java) {
+            orchestrator.requestGuidance(
+                NavigationGuidanceCommand(SessionId("sess-nav"), "user-a", "place-err", "kitchen"),
+            )
+        }
+        assertEquals(TaskState.FAILED, coordinator.stateOf(lastTaskId!!))
+        assertEquals(0, scheduler.activeTaskCount())
     }
 }

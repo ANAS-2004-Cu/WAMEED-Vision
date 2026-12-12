@@ -121,6 +121,20 @@
                 android:layout_width="match_parent"
                 android:layout_height="match_parent" />
 
+            <Button
+                android:id="@+id/visualModeToggleButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_gravity="top|end"
+                android:layout_margin="14dp"
+                android:backgroundTint="#CC0A0E14"
+                android:contentDescription="@string/main_toggle_visual_mode_description"
+                android:minHeight="52dp"
+                android:minWidth="150dp"
+                android:text="@string/main_toggle_blind_mode"
+                android:textColor="#FFFFFF"
+                android:textSize="13sp" />
+
             <LinearLayout
                 style="?android:attr/buttonBarStyle"
                 android:layout_width="match_parent"
@@ -168,7 +182,7 @@
         </FrameLayout>
 
         <!-- Screen 2: OLED Pure-Black Battery Saver -->
-        <LinearLayout
+        <com.wameed.vision.BlindTouchSurfaceView
             android:id="@+id/screenOledBlack"
             android:layout_width="match_parent"
             android:layout_height="match_parent"
@@ -196,9 +210,9 @@
                 android:backgroundTint="#121215"
                 android:minWidth="48dp"
                 android:minHeight="48dp"
-                android:text="@string/main_tab_live_vision"
+                android:text="@string/main_toggle_visual_mode"
                 android:textColor="#8E8E98" />
-        </LinearLayout>
+        </com.wameed.vision.BlindTouchSurfaceView>
 
         <!-- Screen 3: Execution & System Activity Console -->
         <ScrollView
@@ -336,7 +350,8 @@
                 android:minHeight="48dp"
                 android:text="@string/main_tab_live_vision"
                 android:textColor="#FFFFFF"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:visibility="gone" />
 
             <Button
                 android:id="@+id/tabOledBlackButton"
@@ -349,14 +364,14 @@
                 android:minHeight="48dp"
                 android:text="@string/main_tab_oled_black"
                 android:textColor="#E5E7EB"
-                android:textSize="11sp" />
+                android:textSize="11sp"
+                android:visibility="gone" />
 
             <Button
                 android:id="@+id/tabConsoleButton"
                 style="?android:attr/buttonBarButtonStyle"
-                android:layout_width="0dp"
+                android:layout_width="match_parent"
                 android:layout_height="wrap_content"
-                android:layout_weight="1"
                 android:backgroundTint="#1E1E24"
                 android:minHeight="48dp"
                 android:text="@string/main_tab_system_console"

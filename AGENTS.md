@@ -1,0 +1,10 @@
+# Engineering instructions
+
+- Read the actual Kotlin, Gradle, manifest, and test sources before making decisions; Markdown may be stale. Preserve all existing user changes, including untracked files.
+- Keep the modular monolith boundaries: `core:common` and `core:contracts` define shared primitives/contracts; `core:domain` owns policy-free domain models; `core:coordination` owns routing, scheduling, and resource coordination; `core:application` orchestrates use cases; `features:*` implement capabilities; `adapters:*` integrate platform, AI, and persistence; `presentation` owns UI; `app` composes the application. Do not introduce dependency cycles or move safety policy into the agent.
+- Keep core experiences offline-first. Network access must not be required at runtime for essential vision, safety, voice, navigation, or memory behavior. Models must be locally available, integrity-checked, and have a bounded fallback path.
+- Follow existing Kotlin style and module conventions. Keep Android/platform APIs in Android-facing modules; use structured concurrency, explicit lifetimes, and clear interfaces. Avoid unnecessary allocations and copies on camera/audio paths.
+- Bound queues, frame/tensor buffers, caches, and background work. Prefer latest-frame processing where freshness matters. Measure memory and latency on constrained devices; do not block UI or real-time capture/playback threads.
+- Treat obstacle, proximity, and other safety decisions as safety-critical: fail conservatively, keep safety authority independent from agent actions, validate stale/invalid evidence, and cover boundary, race, cancellation, and failure paths with tests.
+- Before completion, run the narrow relevant tests, then the repository verification gates when feasible (tests/check, Detekt, and Android lint). Report commands and failures; do not claim verification that was not run. Do not build or package an APK unless explicitly requested.
+- Preserve Git state. Never switch branches, reset, clean, stash, discard, commit, push, or release unless explicitly authorized. Inspect `git status` before and after edits; do not overwrite or reformat unrelated user work.

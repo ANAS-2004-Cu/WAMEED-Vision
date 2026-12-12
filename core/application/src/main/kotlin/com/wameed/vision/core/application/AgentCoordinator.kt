@@ -1,6 +1,5 @@
 package com.wameed.vision.core.application
 
-import com.wameed.vision.core.common.AppResult
 import com.wameed.vision.core.common.Clock
 import com.wameed.vision.core.common.ExecutionStatus
 import com.wameed.vision.core.common.IdGenerator
@@ -9,10 +8,7 @@ import com.wameed.vision.core.common.OperationOutcome
 import com.wameed.vision.core.common.PriorityClass
 import com.wameed.vision.core.common.SafetyDecisionState
 import com.wameed.vision.core.common.SessionId
-import com.wameed.vision.core.common.TaskId
-import com.wameed.vision.core.coordination.CoordinatedTaskDescriptor
 import com.wameed.vision.core.coordination.TaskCoordinator
-import com.wameed.vision.core.coordination.TaskState
 
 /**
  * Pure application-layer command entering `:features:agent` (`FR-044..052`).
@@ -57,38 +53,19 @@ class AgentCoordinator(
     private val stageRunner: AgentStageRunner,
 ) : ApplicationOrchestrator {
 
-    suspend fun handleQuery(command: AgentQueryCommand): OperationOutcome<AgentQuerySummary> {
-        val nowMs = clock.monotonicMillis()
-        val taskId = idGenerator.nextTaskId()
-        val submitRes = taskCoordinator.submit(
-            CoordinatedTaskDescriptor(
-                taskId = taskId,
+    suspend fun handleQuery(command: AgentQueryCommand): OperationOutcome<AgentQuerySummary> =
+        executeCoordinatedTask(
+            clock = clock,
+            idGenerator = idGenerator,
+            taskCoordinator = taskCoordinator,
+            spec = CoordinatedTaskSpec(
                 sessionId = command.sessionId,
                 priority = PriorityClass.INTERACTIVE_FOREGROUND,
-                createdAtMonotonicMs = nowMs,
                 deadlineMonotonicMs = command.deadlineMonotonicMs,
                 idempotencyKey = command.idempotencyKey,
+                source = "AgentCoordinator",
             ),
-        )
-        return when (submitRes) {
-            is AppResult.Failure -> OperationOutcome.rejected(submitRes.error)
-            is AppResult.Success -> runAgentTask(taskId, command)
+        ) {
+            stageRunner.runAgent(command)
         }
-    }
-
-    private suspend fun runAgentTask(
-        taskId: TaskId,
-        command: AgentQueryCommand,
-    ): OperationOutcome<AgentQuerySummary> {
-        val startRes = taskCoordinator.startTask(taskId)
-        if (startRes is AppResult.Failure) {
-            return OperationOutcome.failed(startRes.error)
-        }
-        val outcome = stageRunner.runAgent(command)
-        return when (taskCoordinator.stateOf(taskId)) {
-            TaskState.TIMED_OUT -> OperationOutcome.timedOut()
-            TaskState.CANCELLATION_REQUESTED, TaskState.CANCELLED -> OperationOutcome.cancelled()
-            else -> outcome
-        }
-    }
 }

@@ -194,4 +194,72 @@ class DefaultTaskCoordinatorAndSchedulerTest {
         assertTrue((recovered as AppResult.Success).value.executed)
         assertEquals(2, executions)
     }
+
+    @Test
+    fun `completeTask is idempotent avoids cancel race overwrites and cleans abandoned queued tasks`() {
+        val clock = FakeClock(initialMonotonicMs = 1_000L)
+        val ids = DeterministicIdGenerator("race")
+        val scheduler = DefaultResourceScheduler(clock, maxConcurrentTasks = 2, safetyReservedSlots = 1)
+        val contextStore = DefaultContextStore(clock)
+        val coordinator = DefaultTaskCoordinator(
+            clock = clock,
+            scheduler = scheduler,
+            contextStore = contextStore,
+            bufferLeaseManager = DefaultBufferLeaseManager(4, clock, ids),
+        )
+        val sessionId = ids.nextSessionId()
+
+        // Race A: terminal FAILED stays FAILED if requestCancellation/timeoutTask arrives afterward; completeTask is idempotent.
+        val t1 = ids.nextTaskId()
+        assertTrue(
+            coordinator.submit(CoordinatedTaskDescriptor(t1, sessionId, PriorityClass.INTERACTIVE_FOREGROUND, 1_000L))
+                is AppResult.Success,
+        )
+        assertTrue(coordinator.startTask(t1) is AppResult.Success)
+        assertEquals(1, scheduler.activeTaskCount())
+        val failErr = taskDomainError("STAGE_FAIL", ErrorCategory.RUNTIME_ERROR, t1, 1_000L)
+        val completedFail = coordinator.completeTask(t1, succeeded = false, error = failErr) as AppResult.Success
+        assertEquals(TaskState.FAILED, completedFail.value.state)
+        assertEquals(0, scheduler.activeTaskCount())
+        val completedAgain = coordinator.completeTask(t1, succeeded = true) as AppResult.Success
+        assertEquals(TaskState.FAILED, completedAgain.value.state)
+        assertEquals(TaskState.FAILED, (coordinator.requestCancellation(t1) as AppResult.Success).value.state)
+        assertEquals(TaskState.FAILED, (coordinator.timeoutTask(t1) as AppResult.Success).value.state)
+
+        // Race B: CANCELLED stays CANCELLED if completeTask(succeeded = true) arrives afterward.
+        val t2 = ids.nextTaskId()
+        assertTrue(
+            coordinator.submit(CoordinatedTaskDescriptor(t2, sessionId, PriorityClass.INTERACTIVE_FOREGROUND, 1_000L))
+                is AppResult.Success,
+        )
+        assertTrue(coordinator.startTask(t2) is AppResult.Success)
+        assertEquals(TaskState.CANCELLED, (coordinator.requestCancellation(t2) as AppResult.Success).value.state)
+        val completeAfterCancel = coordinator.completeTask(t2, succeeded = true) as AppResult.Success
+        assertEquals(TaskState.CANCELLED, completeAfterCancel.value.state)
+        assertEquals(0, scheduler.activeTaskCount())
+
+        // Race C: abandoned QUEUED task terminated via completeTask(false) is NOT ghost-promoted later.
+        val blocker = ids.nextTaskId()
+        assertTrue(
+            coordinator.submit(
+                CoordinatedTaskDescriptor(blocker, sessionId, PriorityClass.INTERACTIVE_FOREGROUND, 1_000L),
+            ) is AppResult.Success,
+        )
+        assertTrue(coordinator.startTask(blocker) is AppResult.Success)
+        val queuedTask = ids.nextTaskId()
+        val queuedRes = coordinator.submit(
+            CoordinatedTaskDescriptor(queuedTask, sessionId, PriorityClass.INTERACTIVE_FOREGROUND, 1_000L),
+        ) as AppResult.Success
+        assertEquals(TaskState.QUEUED, queuedRes.value.state)
+        coordinator.completeTask(
+            queuedTask,
+            succeeded = false,
+            error = taskDomainError("START_ABORTED", ErrorCategory.INPUT_ERROR, queuedTask, 1_000L),
+        )
+        assertEquals(TaskState.FAILED, coordinator.stateOf(queuedTask))
+
+        coordinator.completeTask(blocker, succeeded = true)
+        assertEquals(0, scheduler.activeTaskCount())
+        assertEquals(TaskState.FAILED, coordinator.stateOf(queuedTask))
+    }
 }

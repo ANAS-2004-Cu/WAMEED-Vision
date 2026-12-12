@@ -5,12 +5,15 @@ import com.wameed.vision.core.common.Clock
 import com.wameed.vision.core.common.ErrorCategory
 import com.wameed.vision.core.common.OperationId
 import com.wameed.vision.core.contracts.speech.SpeechDirective
+import com.wameed.vision.core.contracts.speech.SpeechDiscardListener
 import com.wameed.vision.core.contracts.speech.SpeechMessageState
 import com.wameed.vision.core.contracts.speech.SpeechPolicyPort
 import com.wameed.vision.core.contracts.speech.SpeechPriorityClass
+import com.wameed.vision.core.contracts.speech.SpeechPromotionListener
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import java.util.concurrent.CopyOnWriteArrayList
 
 /**
  * Deterministic, thread-safe [SpeechPolicyPort] enforcing critical safety preemption (`P2-INT-003`),
@@ -22,27 +25,40 @@ class PrioritySpeechPolicyDispatcher(
     private val deduplicationWindowMs: Long = DEFAULT_DEDUP_WINDOW_MS,
 ) : SpeechPolicyPort {
 
-    private data class DedupEntry(
-        val spokenAtMonotonicMs: Long,
-        val escalationRank: Int,
-    )
-
     private val lock = Any()
     private val states = LinkedHashMap<OperationId, SpeechMessageState>()
     private val queue = ArrayList<SpeechDirective>()
-    private val recentByDedupKey = HashMap<String, DedupEntry>()
+    private val recentByDedupKey = HashMap<String, SpeechPolicyHelpers.DedupEntry>()
     private var active: SpeechDirective? = null
 
     private val _statesFlow = MutableStateFlow<Map<OperationId, SpeechMessageState>>(emptyMap())
     private val _activeFlow = MutableStateFlow<SpeechDirective?>(null)
+    private val snapshotSink = SpeechPolicyHelpers.SnapshotSink(states, _statesFlow, _activeFlow)
+    private val promotionListeners = CopyOnWriteArrayList<SpeechPromotionListener>()
+    private val discardListeners = CopyOnWriteArrayList<SpeechDiscardListener>()
+
+    override fun registerPromotionListener(listener: SpeechPromotionListener): AutoCloseable {
+        promotionListeners.add(listener)
+        return AutoCloseable { promotionListeners.remove(listener) }
+    }
+
+    override fun registerDiscardListener(listener: SpeechDiscardListener): AutoCloseable {
+        discardListeners.add(listener)
+        return AutoCloseable { discardListeners.remove(listener) }
+    }
 
     override fun submit(directive: SpeechDirective): AppResult<SpeechMessageState> {
         val nowMs = clock.monotonicMillis()
         synchronized(lock) {
             return when {
-                isExpired(directive, nowMs) -> recordState(directive.messageId, SpeechMessageState.EXPIRED)
-                isSuppressedDuplicate(directive, nowMs) ->
-                    recordState(directive.messageId, SpeechMessageState.CANCELLED)
+                SpeechPolicyHelpers.isDirectiveExpired(directive, nowMs) ->
+                    SpeechPolicyHelpers.recordStateSnapshot(
+                        snapshotSink, active, directive.messageId, SpeechMessageState.EXPIRED,
+                    )
+                SpeechPolicyHelpers.isSuppressedDuplicate(recentByDedupKey, deduplicationWindowMs, directive, nowMs) ->
+                    SpeechPolicyHelpers.recordStateSnapshot(
+                        snapshotSink, active, directive.messageId, SpeechMessageState.CANCELLED,
+                    )
                 else -> dispatchValidatedDirective(directive, nowMs)
             }
         }
@@ -63,10 +79,19 @@ class PrioritySpeechPolicyDispatcher(
         } else {
             synchronized(lock) {
                 when {
-                    isExpired(alertDirective, nowMs) ->
-                        recordState(alertDirective.messageId, SpeechMessageState.EXPIRED)
-                    isSuppressedDuplicate(alertDirective, nowMs) ->
-                        recordState(alertDirective.messageId, SpeechMessageState.CANCELLED)
+                    SpeechPolicyHelpers.isDirectiveExpired(alertDirective, nowMs) ->
+                        SpeechPolicyHelpers.recordStateSnapshot(
+                            snapshotSink, active, alertDirective.messageId, SpeechMessageState.EXPIRED,
+                        )
+                    SpeechPolicyHelpers.isSuppressedDuplicate(
+                        recentByDedupKey,
+                        deduplicationWindowMs,
+                        alertDirective,
+                        nowMs,
+                    ) ->
+                        SpeechPolicyHelpers.recordStateSnapshot(
+                            snapshotSink, active, alertDirective.messageId, SpeechMessageState.CANCELLED,
+                        )
                     else -> {
                         active?.let { current ->
                             if (current.messageId != alertDirective.messageId) {
@@ -87,20 +112,23 @@ class PrioritySpeechPolicyDispatcher(
         val current = active
         return when {
             current == null -> startDirective(directive, nowMs)
-            shouldPreempt(incoming = directive, current = current) -> {
+            SpeechPolicyHelpers.shouldPreempt(incoming = directive, current = current) -> {
                 states[current.messageId] = SpeechMessageState.INTERRUPTED
                 startDirective(directive, nowMs)
             }
             else -> {
                 queue.add(directive)
-                recordState(directive.messageId, SpeechMessageState.QUEUED)
+                SpeechPolicyHelpers.recordStateSnapshot(
+                    snapshotSink, active, directive.messageId, SpeechMessageState.QUEUED,
+                )
             }
         }
     }
 
     override fun cancelNormalSpeechByUser() {
         val nowMs = clock.monotonicMillis()
-        synchronized(lock) {
+        val transition = synchronized(lock) {
+            val cancelledQueued = ArrayList<Pair<SpeechDirective, SpeechMessageState>>()
             val current = active
             if (current != null && current.priorityClass.ordinal >= SpeechPriorityClass.USER_COMMAND_DIALOGUE.ordinal) {
                 states[current.messageId] = SpeechMessageState.CANCELLED
@@ -111,86 +139,110 @@ class PrioritySpeechPolicyDispatcher(
                 val queued = iterator.next()
                 if (queued.priorityClass.ordinal >= SpeechPriorityClass.USER_COMMAND_DIALOGUE.ordinal) {
                     states[queued.messageId] = SpeechMessageState.CANCELLED
+                    cancelledQueued.add(queued to SpeechMessageState.CANCELLED)
                     iterator.remove()
                 }
             }
-            promoteNextQueued(nowMs)
-            publishSnapshots()
+            promoteNextAndPublishLocked(nowMs, cancelledQueued)
         }
+        SpeechPolicyHelpers.notifyListeners(promotionListeners, discardListeners, transition)
     }
 
     override fun markActiveCompleted() {
         val nowMs = clock.monotonicMillis()
-        synchronized(lock) {
+        val transition = synchronized(lock) {
             active?.let { current ->
                 states[current.messageId] = SpeechMessageState.COMPLETED
                 active = null
             }
-            promoteNextQueued(nowMs)
-            publishSnapshots()
+            promoteNextAndPublishLocked(nowMs)
         }
+        SpeechPolicyHelpers.notifyListeners(promotionListeners, discardListeners, transition)
     }
+
+    override fun completeIfActive(messageId: OperationId): Boolean =
+        finishActiveIfMatches(messageId, SpeechMessageState.COMPLETED)
+
+    override fun cancelIfActive(messageId: OperationId): Boolean =
+        finishActiveIfMatches(messageId, SpeechMessageState.CANCELLED)
 
     override fun messageStates(): StateFlow<Map<OperationId, SpeechMessageState>> = _statesFlow.asStateFlow()
 
     override fun activeDirective(): StateFlow<SpeechDirective?> = _activeFlow.asStateFlow()
 
-    private fun startDirective(directive: SpeechDirective, nowMs: Long): AppResult<SpeechMessageState> {
-        active = directive
-        recentByDedupKey[directive.deduplicationKey] = DedupEntry(nowMs, directive.escalationRank)
-        return recordState(directive.messageId, SpeechMessageState.STARTED)
+    private fun finishActiveIfMatches(
+        messageId: OperationId,
+        terminalState: SpeechMessageState,
+    ): Boolean {
+        val nowMs = clock.monotonicMillis()
+        var matched = false
+        val transition = synchronized(lock) {
+            val current = active
+            if (current != null && current.messageId == messageId) {
+                matched = true
+                states[current.messageId] = terminalState
+                active = null
+                promoteNextAndPublishLocked(nowMs)
+            } else {
+                SpeechPolicyHelpers.QueuePromotionResult(promoted = null, discarded = emptyList())
+            }
+        }
+        SpeechPolicyHelpers.notifyListeners(promotionListeners, discardListeners, transition)
+        return matched
     }
 
-    private fun promoteNextQueued(nowMs: Long) {
-        if (active != null) return
-        queue.sortWith(
-            compareBy<SpeechDirective> { it.priorityClass.ordinal }
-                .thenByDescending { it.escalationRank }
-                .thenBy { it.createdAtMonotonicMs },
+    private fun startDirective(directive: SpeechDirective, nowMs: Long): AppResult<SpeechMessageState> {
+        active = directive
+        recentByDedupKey[directive.deduplicationKey] =
+            SpeechPolicyHelpers.DedupEntry(nowMs, directive.escalationRank)
+        return SpeechPolicyHelpers.recordStateSnapshot(
+            snapshotSink, active, directive.messageId, SpeechMessageState.STARTED,
         )
-        while (queue.isNotEmpty()) {
-            val candidate = queue.removeAt(0)
-            when {
-                isExpired(candidate, nowMs) -> states[candidate.messageId] = SpeechMessageState.EXPIRED
-                isSuppressedDuplicate(candidate, nowMs) -> states[candidate.messageId] = SpeechMessageState.CANCELLED
-                else -> {
+    }
+
+    private fun promoteNextAndPublishLocked(
+        nowMs: Long,
+        discarded: MutableList<Pair<SpeechDirective, SpeechMessageState>> = ArrayList(),
+    ): SpeechPolicyHelpers.QueuePromotionResult {
+        var promoted: SpeechDirective? = null
+        val expIter = queue.iterator()
+        while (expIter.hasNext()) {
+            val item = expIter.next()
+            if (SpeechPolicyHelpers.isDirectiveExpired(item, nowMs)) {
+                states[item.messageId] = SpeechMessageState.EXPIRED
+                discarded.add(item to SpeechMessageState.EXPIRED)
+                expIter.remove()
+            }
+        }
+        if (active == null && queue.isNotEmpty()) {
+            queue.sortWith(
+                compareBy<SpeechDirective> { it.priorityClass.ordinal }
+                    .thenByDescending { it.escalationRank }
+                    .thenBy { it.createdAtMonotonicMs },
+            )
+            while (queue.isNotEmpty() && promoted == null) {
+                val candidate = queue.removeAt(0)
+                val isDup = SpeechPolicyHelpers.isSuppressedDuplicate(
+                    recentByDedupKey,
+                    deduplicationWindowMs,
+                    candidate,
+                    nowMs,
+                )
+                if (isDup) {
+                    states[candidate.messageId] = SpeechMessageState.CANCELLED
+                    discarded.add(candidate to SpeechMessageState.CANCELLED)
+                } else {
                     active = candidate
-                    recentByDedupKey[candidate.deduplicationKey] = DedupEntry(nowMs, candidate.escalationRank)
+                    recentByDedupKey[candidate.deduplicationKey] =
+                        SpeechPolicyHelpers.DedupEntry(nowMs, candidate.escalationRank)
                     states[candidate.messageId] = SpeechMessageState.STARTED
-                    return
+                    promoted = candidate
                 }
             }
         }
-    }
-
-    private fun shouldPreempt(incoming: SpeechDirective, current: SpeechDirective): Boolean {
-        val criticalPreemptsNonCritical = incoming.priorityClass == SpeechPriorityClass.CRITICAL_SAFETY_ALERT &&
-            current.priorityClass != SpeechPriorityClass.CRITICAL_SAFETY_ALERT
-        val escalationPreempts = incoming.priorityClass.ordinal < current.priorityClass.ordinal &&
-            current.interruptible
-        return criticalPreemptsNonCritical || escalationPreempts
-    }
-
-    private fun isExpired(directive: SpeechDirective, nowMs: Long): Boolean {
-        val validUntil = directive.validUntilMonotonicMs
-        return validUntil != null && nowMs >= validUntil
-    }
-
-    private fun isSuppressedDuplicate(directive: SpeechDirective, nowMs: Long): Boolean {
-        val prior = recentByDedupKey[directive.deduplicationKey] ?: return false
-        val withinWindow = (nowMs - prior.spokenAtMonotonicMs) < deduplicationWindowMs
-        return withinWindow && directive.escalationRank <= prior.escalationRank
-    }
-
-    private fun recordState(id: OperationId, state: SpeechMessageState): AppResult<SpeechMessageState> {
-        states[id] = state
-        publishSnapshots()
-        return AppResult.Success(state)
-    }
-
-    private fun publishSnapshots() {
         _statesFlow.value = states.toMap()
         _activeFlow.value = active
+        return SpeechPolicyHelpers.QueuePromotionResult(promoted = promoted, discarded = discarded)
     }
 
     companion object {

@@ -1,15 +1,11 @@
 package com.wameed.vision.core.application
 
-import com.wameed.vision.core.common.AppResult
 import com.wameed.vision.core.common.Clock
 import com.wameed.vision.core.common.IdGenerator
 import com.wameed.vision.core.common.OperationOutcome
 import com.wameed.vision.core.common.PriorityClass
 import com.wameed.vision.core.common.SessionId
-import com.wameed.vision.core.common.TaskId
-import com.wameed.vision.core.coordination.CoordinatedTaskDescriptor
 import com.wameed.vision.core.coordination.TaskCoordinator
-import com.wameed.vision.core.coordination.TaskState
 
 /**
  * Pure application-layer command requesting known-environment indoor guidance (`FR-012..018`).
@@ -54,37 +50,18 @@ class NavigationOrchestrator(
     private val stageRunner: NavigationStageRunner,
 ) : ApplicationOrchestrator {
 
-    fun requestGuidance(command: NavigationGuidanceCommand): OperationOutcome<NavigationGuidanceSummary> {
-        val nowMs = clock.monotonicMillis()
-        val taskId = idGenerator.nextTaskId()
-        val submitRes = taskCoordinator.submit(
-            CoordinatedTaskDescriptor(
-                taskId = taskId,
+    fun requestGuidance(command: NavigationGuidanceCommand): OperationOutcome<NavigationGuidanceSummary> =
+        executeCoordinatedTask(
+            clock = clock,
+            idGenerator = idGenerator,
+            taskCoordinator = taskCoordinator,
+            spec = CoordinatedTaskSpec(
                 sessionId = command.sessionId,
                 priority = PriorityClass.INTERACTIVE_FOREGROUND,
-                createdAtMonotonicMs = nowMs,
                 deadlineMonotonicMs = command.deadlineMonotonicMs,
+                source = "NavigationOrchestrator",
             ),
-        )
-        return when (submitRes) {
-            is AppResult.Failure -> OperationOutcome.rejected(submitRes.error)
-            is AppResult.Success -> runNavigationTask(taskId, command)
+        ) {
+            stageRunner.evaluateStep(command)
         }
-    }
-
-    private fun runNavigationTask(
-        taskId: TaskId,
-        command: NavigationGuidanceCommand,
-    ): OperationOutcome<NavigationGuidanceSummary> {
-        val startRes = taskCoordinator.startTask(taskId)
-        if (startRes is AppResult.Failure) {
-            return OperationOutcome.failed(startRes.error)
-        }
-        val outcome = stageRunner.evaluateStep(command)
-        return when (taskCoordinator.stateOf(taskId)) {
-            TaskState.TIMED_OUT -> OperationOutcome.timedOut()
-            TaskState.CANCELLATION_REQUESTED, TaskState.CANCELLED -> OperationOutcome.cancelled()
-            else -> outcome
-        }
-    }
 }

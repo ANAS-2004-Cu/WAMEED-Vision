@@ -19,6 +19,7 @@ import com.wameed.vision.core.contracts.perception.DetectedObjectObservation
 import com.wameed.vision.core.contracts.perception.HazardCategoryHint
 import com.wameed.vision.core.contracts.perception.NormalizedBoundingBox
 import com.wameed.vision.core.contracts.perception.PerceptionBatchResult
+import com.wameed.vision.core.contracts.perception.TrackedObjectState
 import com.wameed.vision.core.contracts.spatial.OptionalSpatialSignals
 import com.wameed.vision.core.contracts.speech.SpeechDirective
 import com.wameed.vision.core.contracts.speech.SpeechMessageState
@@ -31,6 +32,71 @@ import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
 
 class SafetySupervisorAndSpatialReasoningTest {
+
+    @Test
+    fun `persistent hazard speaks once and speaks again after disappearance and reappearance`() {
+        val clock = FakeClock(initialMonotonicMs = 1_000L)
+        val ids = DeterministicIdGenerator("event")
+        val sessionId = ids.nextSessionId()
+        val store = DefaultContextStore(clock).also { it.startSession(sessionId) }
+        val policy = PrioritySpeechPolicyDispatcher(clock)
+        val reasoning = DefaultSpatialReasoningService(clock, ids)
+        val supervisor = DefaultSafetySupervisor(clock, ids, store, policy)
+
+        fun trackedFrame(
+            sequence: Long,
+            hasHazard: Boolean,
+            completeness: EvidenceCompleteness = EvidenceCompleteness.COMPLETE,
+        ): com.wameed.vision.core.contracts.spatial.SpatialFrameAssessment {
+            val now = clock.monotonicMillis()
+            val observation = DetectedObjectObservation(
+                observationId = "obs-$sequence",
+                label = "person",
+                categoryHint = HazardCategoryHint.PERSON,
+                confidence = DomainConfidence(ConfidenceEvidenceType.OBJECT_DETECTION, 0.95, calibrated = true),
+                boundingBox = NormalizedBoundingBox(0.3f, 0.1f, 0.7f, 0.95f, CoordinateFrame.IMAGE_FRAME),
+                captureTimeMonotonicMs = now,
+                sourceSequence = sequence,
+            )
+            val batch = batchWith(
+                ids,
+                sessionId,
+                sequence,
+                EvidenceValidity(Freshness.FRESH, completeness, now, now + 500L),
+                if (hasHazard) listOf(observation) else emptyList(),
+            ).copy(
+                tracks = if (hasHazard) listOf(
+                    TrackedObjectState("trk-stable", observation, 0f, 0f, false, sequence.toInt()),
+                ) else emptyList(),
+            )
+            return (reasoning.assess(batch) as AppResult.Success).value
+        }
+
+        val first = trackedFrame(1L, hasHazard = true)
+        assertEquals("cand-trk-stable", first.hazardCandidates.single().candidateId)
+        supervisor.evaluate(first, CorrelationId("event-1"))
+        val initialAlert = policy.activeDirective().value!!
+
+        clock.advanceBy(100L)
+        supervisor.evaluate(trackedFrame(2L, hasHazard = true), CorrelationId("event-2"))
+        assertEquals(initialAlert.messageId, policy.activeDirective().value?.messageId)
+
+        clock.advanceBy(100L)
+        supervisor.evaluate(
+            trackedFrame(3L, hasHazard = false, completeness = EvidenceCompleteness.PARTIAL),
+            CorrelationId("event-partial"),
+        )
+        clock.advanceBy(100L)
+        supervisor.evaluate(trackedFrame(4L, hasHazard = true), CorrelationId("event-4"))
+        assertEquals(initialAlert.messageId, policy.activeDirective().value?.messageId)
+        policy.completeIfActive(initialAlert.messageId)
+
+        clock.advanceBy(100L)
+        supervisor.evaluate(trackedFrame(5L, hasHazard = false), CorrelationId("event-clear"))
+        clock.advanceBy(100L)
+        supervisor.evaluate(trackedFrame(6L, hasHazard = true), CorrelationId("event-return"))
+        assertTrue(policy.activeDirective().value!!.deduplicationKey.endsWith("_E2"))
+    }
 
     private fun batchWith(
         ids: DeterministicIdGenerator,

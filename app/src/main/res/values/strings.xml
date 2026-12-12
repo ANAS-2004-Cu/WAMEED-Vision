@@ -27,7 +27,10 @@
     <string name="main_tab_live_vision">Live Cam</string>
     <string name="main_tab_oled_black">OLED Black</string>
     <string name="main_tab_system_console">Console</string>
-    <string name="main_oled_hint">OLED Pure-Black Battery Saver\nSafety analysis &amp; audio alerts active.\nTap anywhere or say إظهار الكاميرا to show camera.</string>
+    <string name="main_toggle_blind_mode">Blind Black Screen</string>
+    <string name="main_toggle_visual_mode">Visual Demo</string>
+    <string name="main_toggle_visual_mode_description">Switch between camera view and the black touch surface</string>
+    <string name="main_oled_hint">Pure black touch surface. Safety and audio stay active.\nLong press: listen · Double tap: read text · Swipe down: stop speech.\nTap or use the Visual Demo button to show the camera.</string>
     <string name="main_console_header">Execution &amp; System Activity Console</string>
     <string name="main_badge_standby">[STANDBY]</string>
     <string name="main_live_detection_standby">Detections: 0 | Engine: standby</string>

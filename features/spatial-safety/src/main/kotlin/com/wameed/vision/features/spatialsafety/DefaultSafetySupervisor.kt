@@ -39,6 +39,53 @@ import com.wameed.vision.core.domain.SafetyDecisionRecord
  *   normal speech via [SpeechPolicyPort] (`P2-INT-003`).
  * - Never collapses safety truth into an `isSafe: Boolean`.
  */
+private data class AnnouncedHazard(
+    val candidateId: String,
+    val category: HazardCategoryHint,
+    val direction: RelativeDirection,
+    val proximity: ProximityBand,
+    val severity: HazardSeverity,
+)
+
+private class HazardAnnouncementTracker {
+    private var previous: AnnouncedHazard? = null
+    private var occurrence = 0L
+
+    fun observe(current: AnnouncedHazard?, absenceConfirmed: Boolean): Long? {
+        if (current == null) {
+            if (absenceConfirmed) previous = null
+            return null
+        }
+        val prior = previous
+        if (prior == null) occurrence++
+        previous = current
+        return if (prior == null || isMeaningfulChange(prior, current)) occurrence else null
+    }
+
+    private fun isMeaningfulChange(prior: AnnouncedHazard, current: AnnouncedHazard): Boolean =
+        prior.candidateId != current.candidateId ||
+            prior.category != current.category ||
+            current.severity.ordinal > prior.severity.ordinal ||
+            proximityUrgency(current.proximity) > proximityUrgency(prior.proximity) ||
+            current.direction != prior.direction
+
+    private fun proximityUrgency(proximity: ProximityBand): Int = when (proximity) {
+        ProximityBand.IMMEDIATE_CONTACT_RISK -> IMMEDIATE_PROXIMITY_URGENCY
+        ProximityBand.NEAR -> NEAR_PROXIMITY_URGENCY
+        ProximityBand.MID_RANGE -> MID_PROXIMITY_URGENCY
+        ProximityBand.FAR -> FAR_PROXIMITY_URGENCY
+        ProximityBand.UNKNOWN_PROXIMITY -> UNKNOWN_PROXIMITY_URGENCY
+    }
+
+    companion object {
+        private const val IMMEDIATE_PROXIMITY_URGENCY = 4
+        private const val NEAR_PROXIMITY_URGENCY = 3
+        private const val MID_PROXIMITY_URGENCY = 2
+        private const val FAR_PROXIMITY_URGENCY = 1
+        private const val UNKNOWN_PROXIMITY_URGENCY = 0
+    }
+}
+
 class DefaultSafetySupervisor(
     private val clock: Clock,
     private val idGenerator: IdGenerator,
@@ -47,6 +94,8 @@ class DefaultSafetySupervisor(
     private val eventRouter: EventRouter? = null,
     private val alertValidityWindowMs: Long = DEFAULT_ALERT_VALIDITY_MS,
 ) : SafetySupervisorService {
+
+    private val hazardAnnouncementTracker = HazardAnnouncementTracker()
 
     override fun evaluate(
         assessment: SpatialFrameAssessment,
@@ -96,7 +145,7 @@ class DefaultSafetySupervisor(
             return recordResult
         }
 
-        dispatchSpeechIfNeeded(directive, nowMs)
+        dispatchHazardAnnouncement(assessment, directive, nowMs)
         publishSafetyEvent(assessment, directive, nowMs)
         return AppResult.Success(directive)
     }
@@ -153,7 +202,7 @@ class DefaultSafetySupervisor(
             evidenceRefs = evidenceRefs,
             validity = validity,
             validUntilMonotonicMs = validUntilMs,
-            userGuidanceKey = "ALERT_${ranked.categoryHint.name}_${ranked.direction.name}",
+            userGuidanceKey = buildHazardSpeechKey(ranked, severity),
         )
     }
 
@@ -252,6 +301,32 @@ class DefaultSafetySupervisor(
             SafetyDecisionState.NO_HAZARD_OBSERVED_IN_VALID_REGION, -> Unit
         }
     }
+
+    private fun dispatchHazardAnnouncement(
+        assessment: SpatialFrameAssessment,
+        directive: SafetyAlertDirective,
+        nowMs: Long,
+    ) {
+        val hazardToAnnounce = assessment.hazardCandidates.maxByOrNull(::scoreCandidateUrgency)?.toAnnouncedHazard()
+        val absenceConfirmed = directive.decisionState == SafetyDecisionState.NO_HAZARD_OBSERVED_IN_VALID_REGION
+        val occurrence = hazardAnnouncementTracker.observe(hazardToAnnounce, absenceConfirmed)
+        if (occurrence != null) {
+            val eventDirective = directive.copy(userGuidanceKey = "${directive.userGuidanceKey}_E$occurrence")
+            dispatchSpeechIfNeeded(eventDirective, nowMs)
+        }
+    }
+
+    private fun SpatialHazardCandidate.toAnnouncedHazard(): AnnouncedHazard = AnnouncedHazard(
+        candidateId = candidateId,
+        category = categoryHint,
+        direction = direction,
+        proximity = proximityBand,
+        severity = classifySeverity(this),
+    )
+
+    private fun buildHazardSpeechKey(candidate: SpatialHazardCandidate, severity: HazardSeverity): String =
+        "ALERT_${candidate.candidateId}_${candidate.categoryHint.name}_${candidate.direction.name}_" +
+            "${candidate.proximityBand.name}_${severity.name}"
 
     private fun publishSafetyEvent(
         assessment: SpatialFrameAssessment,

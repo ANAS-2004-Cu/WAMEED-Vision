@@ -1,16 +1,12 @@
 package com.wameed.vision.core.application
 
-import com.wameed.vision.core.common.AppResult
 import com.wameed.vision.core.common.Clock
 import com.wameed.vision.core.common.CorrelationId
 import com.wameed.vision.core.common.IdGenerator
 import com.wameed.vision.core.common.OperationOutcome
 import com.wameed.vision.core.common.PriorityClass
 import com.wameed.vision.core.common.SessionId
-import com.wameed.vision.core.common.TaskId
-import com.wameed.vision.core.coordination.CoordinatedTaskDescriptor
 import com.wameed.vision.core.coordination.TaskCoordinator
-import com.wameed.vision.core.coordination.TaskState
 
 /**
  * Application-layer command triggering a user-initiated voice dialogue turn (`FR-038..044`).
@@ -59,37 +55,18 @@ class VoiceInteractionOrchestrator(
     private val stageRunner: VoiceTurnStageRunner,
 ) : ApplicationOrchestrator {
 
-    fun processVoiceTurn(command: VoiceTurnCommand): OperationOutcome<VoiceTurnOutcomeSummary> {
-        val nowMs = clock.monotonicMillis()
-        val taskId = idGenerator.nextTaskId()
-        val submitRes = taskCoordinator.submit(
-            CoordinatedTaskDescriptor(
-                taskId = taskId,
+    fun processVoiceTurn(command: VoiceTurnCommand): OperationOutcome<VoiceTurnOutcomeSummary> =
+        executeCoordinatedTask(
+            clock = clock,
+            idGenerator = idGenerator,
+            taskCoordinator = taskCoordinator,
+            spec = CoordinatedTaskSpec(
                 sessionId = command.sessionId,
                 priority = PriorityClass.INTERACTIVE_FOREGROUND,
-                createdAtMonotonicMs = nowMs,
                 deadlineMonotonicMs = command.deadlineMonotonicMs,
+                source = "VoiceInteractionOrchestrator",
             ),
-        )
-        return when (submitRes) {
-            is AppResult.Failure -> OperationOutcome.rejected(submitRes.error)
-            is AppResult.Success -> executeVoiceTask(taskId, command)
+        ) {
+            stageRunner.runTurn(command)
         }
-    }
-
-    private fun executeVoiceTask(
-        taskId: TaskId,
-        command: VoiceTurnCommand,
-    ): OperationOutcome<VoiceTurnOutcomeSummary> {
-        val startRes = taskCoordinator.startTask(taskId)
-        if (startRes is AppResult.Failure) {
-            return OperationOutcome.failed(startRes.error)
-        }
-        val outcome = stageRunner.runTurn(command)
-        return when (taskCoordinator.stateOf(taskId)) {
-            TaskState.TIMED_OUT -> OperationOutcome.timedOut()
-            TaskState.CANCELLATION_REQUESTED, TaskState.CANCELLED -> OperationOutcome.cancelled()
-            else -> outcome
-        }
-    }
 }

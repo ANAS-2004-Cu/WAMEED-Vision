@@ -5,6 +5,9 @@ import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.View
+import android.view.GestureDetector
+import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -35,7 +38,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var badgeView: TextView
     private lateinit var permissionBanner: LinearLayout
     private lateinit var screenLiveVision: View
-    private lateinit var screenOledBlack: LinearLayout
+    private lateinit var screenOledBlack: BlindTouchSurfaceView
     private lateinit var screenSystemConsole: ScrollView
     private lateinit var cameraPreviewView: PreviewView
     private lateinit var boundingBoxOverlay: BoundingBoxOverlayView
@@ -46,6 +49,7 @@ class MainActivity : ComponentActivity() {
     private lateinit var tabLiveBtn: Button
     private lateinit var tabOledBtn: Button
     private lateinit var tabConsoleBtn: Button
+    private lateinit var visualModeToggleButton: Button
     private var previewAttached: Boolean = false
 
     private val permissionLauncher = registerForActivityResult(
@@ -85,6 +89,7 @@ class MainActivity : ComponentActivity() {
         tabLiveBtn = findViewById(R.id.tabLiveVisionButton)
         tabOledBtn = findViewById(R.id.tabOledBlackButton)
         tabConsoleBtn = findViewById(R.id.tabConsoleButton)
+        visualModeToggleButton = findViewById(R.id.visualModeToggleButton)
 
         val resolvedApp = application as? WameedApplication ?: return
         appShell = resolvedApp
@@ -119,9 +124,53 @@ class MainActivity : ComponentActivity() {
         findViewById<Button>(R.id.restoreCameraFromOledButton).setOnClickListener {
             appShell.accessibilityStateHolder.selectScreenTab(ActiveScreenTab.LIVE_VISION)
         }
+        visualModeToggleButton.setOnClickListener {
+            val target = if (appShell.accessibilityStateHolder.uiState.value.activeTab == ActiveScreenTab.LIVE_VISION) {
+                ActiveScreenTab.OLED_BLACK_SAVER
+            } else {
+                ActiveScreenTab.LIVE_VISION
+            }
+            appShell.accessibilityStateHolder.selectScreenTab(target)
+            runCatching {
+                visualModeToggleButton.performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
+            }
+        }
+        val blindGestures = GestureDetector(this, object : GestureDetector.SimpleOnGestureListener() {
+            override fun onDown(event: MotionEvent): Boolean = true
+
+            override fun onSingleTapConfirmed(event: MotionEvent): Boolean {
+                return screenOledBlack.performClick()
+            }
+
+            override fun onDoubleTap(event: MotionEvent): Boolean {
+                requestOnDemandOcr()
+                return true
+            }
+
+            override fun onLongPress(event: MotionEvent) {
+                appShell.speechPlaybackCoordinator.interruptByUser("blind_surface_long_press")
+                handlePushToTalk()
+            }
+
+            override fun onFling(
+                start: MotionEvent?,
+                end: MotionEvent,
+                velocityX: Float,
+                velocityY: Float,
+            ): Boolean {
+                if (start != null && end.y - start.y > 80f) {
+                    appShell.speechPlaybackCoordinator.interruptByUser("blind_surface_swipe_down")
+                    return true
+                }
+                return false
+            }
+        })
+        screenOledBlack.gestureDetector = blindGestures
         screenOledBlack.setOnClickListener {
             appShell.accessibilityStateHolder.selectScreenTab(ActiveScreenTab.LIVE_VISION)
         }
+        screenOledBlack.isClickable = true
+        screenOledBlack.isLongClickable = true
         tabLiveBtn.setOnClickListener {
             appShell.accessibilityStateHolder.selectScreenTab(ActiveScreenTab.LIVE_VISION)
         }
@@ -164,7 +213,7 @@ class MainActivity : ComponentActivity() {
         appShell.accessibilityStateHolder.stopActiveAwareness()
         appShell.cameraSessionGateway.stopSession("user_stop_button")
         appShell.sensorGateway.stopMonitoring()
-        appShell.ttsEngine.stopImmediately("user_stop_button")
+        appShell.speechPlaybackCoordinator.interruptByUser("user_stop_button")
         previewAttached = false
         statusView.text = appShell.accessibilityStateHolder.uiState.value.latestTalkBackAnnouncement
     }
@@ -198,6 +247,10 @@ class MainActivity : ComponentActivity() {
                 }
             },
         )
+    }
+
+    private fun requestOnDemandOcr() {
+        appShell.liveBridge.triggerOnDemandOcr { summary -> runOnUiThread { statusView.text = summary } }
     }
 
     private fun observeUiState() {
@@ -235,6 +288,10 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun renderActiveTabSurface(state: AccessibilityUiState) {
+        visualModeToggleButton.text = getString(
+            if (state.activeTab == ActiveScreenTab.LIVE_VISION) R.string.main_toggle_blind_mode
+            else R.string.main_toggle_visual_mode,
+        )
         screenLiveVision.visibility =
             if (state.activeTab == ActiveScreenTab.LIVE_VISION) View.VISIBLE else View.GONE
         screenOledBlack.visibility =
@@ -301,6 +358,13 @@ class MainActivity : ComponentActivity() {
             }
             .setNegativeButton(R.string.main_consent_cancel_button, null)
             .show()
+    }
+
+    override fun onDestroy() {
+        if (::appShell.isInitialized) {
+            appShell.offlineAsrAdapter.destroy()
+        }
+        super.onDestroy()
     }
 
     companion object {

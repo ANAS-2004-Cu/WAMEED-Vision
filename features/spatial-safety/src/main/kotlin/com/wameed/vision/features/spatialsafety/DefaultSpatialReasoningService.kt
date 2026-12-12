@@ -113,7 +113,7 @@ class DefaultSpatialReasoningService(
         }.distinct()
 
         return SpatialHazardCandidate(
-            candidateId = "cand-${obs.observationId}",
+            candidateId = track?.trackId?.let { "cand-$it" } ?: "cand-${obs.observationId}",
             evidenceKinds = evidenceKinds,
             categoryHint = obs.categoryHint,
             direction = direction,

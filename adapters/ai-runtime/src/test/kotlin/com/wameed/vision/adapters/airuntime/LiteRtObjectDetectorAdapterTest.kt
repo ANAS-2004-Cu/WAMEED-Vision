@@ -51,6 +51,89 @@ class LiteRtObjectDetectorAdapterTest {
     }
 
     @Test
+    fun `load fails closed and closes interpreter when tensor allocation fails`() {
+        val clock = FakeClock(initialMonotonicMs = T_START)
+        val ids = DeterministicIdGenerator("lrt-allocate-fail")
+        val verifier = Sha256ModelIntegrityVerifier(clock)
+        val modelBytes = "verified-model-payload".toByteArray()
+        var closed = false
+        val interpreter = object : LiteRtInterpreterHandle {
+            override fun allocateTensors() {
+                error("invalid tensor metadata")
+            }
+
+            override fun outputTensorCount(): Int = FOUR
+            override fun outputTensorShape(index: Int): IntArray = intArrayOf(1, MAX_SLOTS)
+            override fun outputTensorName(index: Int): String = "tensor_$index"
+            override fun runInference(input: ByteBuffer, outputs: MutableMap<Int, Any>) = Unit
+            override fun close() {
+                closed = true
+            }
+        }
+        val adapter = LiteRtObjectDetectorAdapter(
+            clock = clock,
+            idGenerator = ids,
+            integrityVerifier = verifier,
+            config = LiteRtDetectorConfig(),
+            assetLoader = { AppResult.Success(modelBytes) },
+            interpreterFactory = { _, _ -> AppResult.Success(interpreter) },
+        )
+
+        val result = adapter.load(
+            testManifest(verifier.computeSha256Hex(modelBytes)),
+            PriorityClass.SAFETY_CRITICAL,
+            AcceleratorType.CPU,
+            2,
+        )
+
+        assertTrue(result is AppResult.Failure)
+        assertTrue(closed)
+    }
+
+    @Test
+    fun `execute marks missing staged image as degraded instead of valid empty detections`() {
+        val clock = FakeClock(initialMonotonicMs = T_START)
+        val ids = DeterministicIdGenerator("lrt-no-frame")
+        val verifier = Sha256ModelIntegrityVerifier(clock)
+        val modelBytes = "verified-model-payload".toByteArray()
+        val interpreter = object : LiteRtInterpreterHandle {
+            override fun outputTensorCount(): Int = FOUR
+            override fun outputTensorShape(index: Int): IntArray = when (index) {
+                0 -> intArrayOf(1, MAX_SLOTS, FOUR)
+                1, 2 -> intArrayOf(1, MAX_SLOTS)
+                else -> intArrayOf(1)
+            }
+
+            override fun outputTensorName(index: Int): String = "tensor_$index"
+            override fun runInference(input: ByteBuffer, outputs: MutableMap<Int, Any>) = Unit
+            override fun close() = Unit
+        }
+        val adapter = LiteRtObjectDetectorAdapter(
+            clock = clock,
+            idGenerator = ids,
+            integrityVerifier = verifier,
+            config = LiteRtDetectorConfig(),
+            assetLoader = { AppResult.Success(modelBytes) },
+            interpreterFactory = { _, _ -> AppResult.Success(interpreter) },
+        )
+        val loaded = adapter.load(
+            testManifest(verifier.computeSha256Hex(modelBytes)),
+            PriorityClass.SAFETY_CRITICAL,
+            AcceleratorType.CPU,
+            2,
+        ) as AppResult.Success
+
+        val result = adapter.execute(
+            loaded.value,
+            RuntimeInferenceInput(operationId = ids.nextOperationId(), bufferId = BufferId("never-staged")),
+        ) as AppResult.Success
+
+        assertTrue(result.value.isDegradedFallback)
+        assertEquals("DETECTOR_FRAME_UNAVAILABLE", result.value.fallbackReasonCode)
+        assertTrue(result.value.scores.isEmpty())
+    }
+
+    @Test
     fun `load succeeds with verified sha256 and decodes normalized tensor detections`() {
         val clock = FakeClock(initialMonotonicMs = T_START)
         val ids = DeterministicIdGenerator("lrt-ok")

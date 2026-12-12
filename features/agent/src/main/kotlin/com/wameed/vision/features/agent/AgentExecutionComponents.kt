@@ -26,6 +26,11 @@ import com.wameed.vision.core.coordination.CoordinatedTaskDescriptor
 import com.wameed.vision.core.coordination.ResourceScheduler
 import com.wameed.vision.core.coordination.SystemResourceState
 import com.wameed.vision.core.coordination.TaskCoordinator
+import com.wameed.vision.core.coordination.TaskState
+import com.wameed.vision.core.coordination.isCancelledRecord
+import com.wameed.vision.core.coordination.isTerminalOrCancelling
+import com.wameed.vision.core.coordination.isTimedOutRecord
+import com.wameed.vision.core.coordination.withCleanupFailureDiagnostic
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withPermit
@@ -163,6 +168,31 @@ class LeastPrivilegePermissionGate(
         diagnosticMessage = message,
     )
 
+    private fun mergeToolCleanupFailure(
+        output: ToolInvocationOutput,
+        cleanupFailure: DomainError,
+    ): ToolInvocationOutput {
+        val warning = "TASK_CLEANUP_FAILED:${cleanupFailure.errorCode}"
+        val updatedWarnings = (output.warnings + warning).distinct()
+        val existingError = output.error
+        return when {
+            existingError != null -> output.copy(
+                error = existingError.withCleanupFailureDiagnostic(cleanupFailure),
+                warnings = updatedWarnings,
+            )
+            output.executionStatus == ExecutionStatus.COMPLETED ||
+                output.executionStatus == ExecutionStatus.PARTIAL -> output.copy(
+                executionStatus = ExecutionStatus.FAILED,
+                error = cleanupFailure,
+                warnings = (updatedWarnings + cleanupFailure.errorCode).distinct(),
+            )
+            else -> output.copy(
+                error = cleanupFailure,
+                warnings = updatedWarnings,
+            )
+        }
+    }
+
     companion object {
         const val GLOBAL_CONSENT_SUBJECT = "*"
     }
@@ -207,19 +237,137 @@ class BoundedAgentToolExecutor(
                 idempotencyKey = request.idempotencyKey,
             ),
         )
-        if (submitRes is AppResult.Failure) {
-            return errorOutput(step, request, ExecutionStatus.REJECTED, startMs, submitRes.error)
-        }
-        taskCoordinator.startTask(request.taskId)
-
-        val idemKey = if (step.spec.requiresIdempotencyKey) request.idempotencyKey else null
-        return if (isDuplicateIdempotent(idemKey, request.taskId, startMs)) {
-            duplicateIdempotentOutput(step, request, startMs)
+        return if (submitRes is AppResult.Failure) {
+            errorOutput(step, request, ExecutionStatus.REJECTED, startMs, submitRes.error)
         } else {
-            val sem = semaphores.computeIfAbsent(step.spec.toolId) { Semaphore(step.spec.maxConcurrency) }
-            sem.withPermit { invokeBounded(step, request, handler, idemKey, startMs) }
+            val startRes = taskCoordinator.startTask(request.taskId)
+            if (startRes is AppResult.Failure) {
+                handleStartFailure(step, request, startRes.error, startMs)
+            } else {
+                runStartedTool(handler, step, request, startMs)
+            }
         }
     }
+
+    private suspend fun runStartedTool(
+        handler: AgentToolHandler,
+        step: PlannedToolStep,
+        request: ToolInvocationRequest,
+        startMs: Long,
+    ): ToolInvocationOutput {
+        val execResult = runCatching {
+            val idemKey = if (step.spec.requiresIdempotencyKey) request.idempotencyKey else null
+            if (isDuplicateIdempotent(idemKey, request.taskId, startMs)) {
+                duplicateIdempotentOutput(step, request, startMs)
+            } else {
+                val sem = semaphores.computeIfAbsent(step.spec.toolId) { Semaphore(step.spec.maxConcurrency) }
+                sem.withPermit { invokeBounded(step, request, handler, idemKey, startMs) }
+            }
+        }
+        val thrown = execResult.exceptionOrNull()
+        val cancelled = thrown is CancellationException
+        val output = execResult.getOrNull()
+        val cleanupFailure = finalizeToolTask(
+            taskId = request.taskId,
+            toolId = step.spec.toolId,
+            output = output,
+            cancelled = cancelled,
+            nowMs = clock.monotonicMillis(),
+        )
+        if (thrown != null) {
+            if (cleanupFailure != null) {
+                thrown.addSuppressed(
+                    IllegalStateException("${cleanupFailure.errorCode}: ${cleanupFailure.diagnosticMessage}"),
+                )
+            }
+            throw thrown
+        }
+        val finalRecord = taskCoordinator.recordOf(request.taskId)
+        return when {
+            finalRecord.isTimedOutRecord() ->
+                errorOutput(step, request, ExecutionStatus.TIMED_OUT, startMs, timeoutError(step.spec))
+            finalRecord.isCancelledRecord() ->
+                errorOutput(step, request, ExecutionStatus.CANCELLED, startMs, cancelledError(step.spec))
+            cleanupFailure != null -> mergeToolCleanupFailure(output!!, cleanupFailure)
+            else -> output!!
+        }
+    }
+
+    private fun handleStartFailure(
+        step: PlannedToolStep,
+        request: ToolInvocationRequest,
+        startError: DomainError,
+        startMs: Long,
+    ): ToolInvocationOutput {
+        val initialRecord = taskCoordinator.recordOf(request.taskId)
+        var cleanupFailure: DomainError? = null
+        if (initialRecord != null && !initialRecord.state.isTerminalOrCancelling()) {
+            val completeRes = taskCoordinator.completeTask(request.taskId, succeeded = false, error = startError)
+            if (completeRes is AppResult.Failure) {
+                cleanupFailure = completeRes.error
+            }
+        }
+        val finalRecord = taskCoordinator.recordOf(request.taskId)
+        val status = when {
+            finalRecord.isTimedOutRecord() -> ExecutionStatus.TIMED_OUT
+            finalRecord.isCancelledRecord() -> ExecutionStatus.CANCELLED
+            finalRecord?.state == TaskState.REJECTED -> ExecutionStatus.REJECTED
+            else -> ExecutionStatus.FAILED
+        }
+        val effectiveError = if (cleanupFailure != null &&
+            status != ExecutionStatus.TIMED_OUT &&
+            status != ExecutionStatus.CANCELLED
+        ) {
+            startError.withCleanupFailureDiagnostic(cleanupFailure)
+        } else {
+            startError
+        }
+        val out = errorOutput(step, request, status, startMs, effectiveError)
+        return if (cleanupFailure != null) {
+            out.copy(warnings = (out.warnings + "TASK_CLEANUP_FAILED:${cleanupFailure.errorCode}").distinct())
+        } else {
+            out
+        }
+    }
+
+    private fun finalizeToolTask(
+        taskId: com.wameed.vision.core.common.TaskId,
+        toolId: String,
+        output: ToolInvocationOutput?,
+        cancelled: Boolean,
+        nowMs: Long,
+    ): DomainError? {
+        val state = taskCoordinator.stateOf(taskId)
+        if (state.isTerminalOrCancelling()) return null
+
+        val result = when {
+            cancelled -> taskCoordinator.requestCancellation(taskId, "TOOL_COROUTINE_CANCELLED")
+            output == null -> taskCoordinator.completeTask(
+                taskId = taskId,
+                succeeded = false,
+                error = runtimeError(toolId, "Tool execution failed cleanly at $nowMs"),
+            )
+            output.executionStatus == ExecutionStatus.TIMED_OUT -> taskCoordinator.timeoutTask(taskId)
+            output.executionStatus == ExecutionStatus.CANCELLED ->
+                taskCoordinator.requestCancellation(taskId, "TOOL_REPORTED_CANCELLED")
+            output.executionStatus == ExecutionStatus.FAILED ||
+                output.executionStatus == ExecutionStatus.REJECTED ->
+                taskCoordinator.completeTask(taskId, succeeded = false, error = output.error)
+            else -> taskCoordinator.completeTask(taskId, succeeded = true, error = null)
+        }
+        return (result as? AppResult.Failure)?.error
+    }
+
+    private fun cancelledError(spec: AgentToolSpec) = DomainError(
+        errorCode = "TOOL_CANCELLED",
+        category = ErrorCategory.RUNTIME_ERROR,
+        recoverable = true,
+        retryable = false,
+        recommendedRecovery = RecoveryMechanism.ISOLATE,
+        source = "features.agent.executor",
+        occurredAtMonotonicMs = clock.monotonicMillis(),
+        diagnosticMessage = "Tool '${spec.toolId}' cancelled during execution",
+    )
 
     private fun isDuplicateIdempotent(
         idemKey: com.wameed.vision.core.common.IdempotencyKey?,
@@ -248,7 +396,6 @@ class BoundedAgentToolExecutor(
             }
             result.getOrNull() == null -> {
                 idemKey?.let { idempotencyStore.release(it) }
-                taskCoordinator.timeoutTask(request.taskId)
                 errorOutput(step, request, ExecutionStatus.TIMED_OUT, startMs, timeoutError(step.spec))
             }
             else -> {
@@ -349,6 +496,31 @@ class BoundedAgentToolExecutor(
         occurredAtMonotonicMs = clock.monotonicMillis(),
         diagnosticMessage = "Tool '$toolId' failed: ${msg ?: idGenerator.nextOperationId().value}",
     )
+
+    private fun mergeToolCleanupFailure(
+        output: ToolInvocationOutput,
+        cleanupFailure: DomainError,
+    ): ToolInvocationOutput {
+        val warning = "TASK_CLEANUP_FAILED:${cleanupFailure.errorCode}"
+        val updatedWarnings = (output.warnings + warning).distinct()
+        val existingError = output.error
+        return when {
+            existingError != null -> output.copy(
+                error = existingError.withCleanupFailureDiagnostic(cleanupFailure),
+                warnings = updatedWarnings,
+            )
+            output.executionStatus == ExecutionStatus.COMPLETED ||
+                output.executionStatus == ExecutionStatus.PARTIAL -> output.copy(
+                executionStatus = ExecutionStatus.FAILED,
+                error = cleanupFailure,
+                warnings = (updatedWarnings + cleanupFailure.errorCode).distinct(),
+            )
+            else -> output.copy(
+                error = cleanupFailure,
+                warnings = updatedWarnings,
+            )
+        }
+    }
 
     companion object {
         private const val DEFAULT_TTL_MS = 3_000L

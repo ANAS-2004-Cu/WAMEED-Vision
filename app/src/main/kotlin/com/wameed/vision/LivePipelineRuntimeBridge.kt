@@ -12,6 +12,7 @@ import com.wameed.vision.core.common.AppResult
 import com.wameed.vision.core.common.Clock
 import com.wameed.vision.core.common.CorrelationId
 import com.wameed.vision.core.common.IdGenerator
+import com.wameed.vision.core.common.OperationId
 import com.wameed.vision.core.common.PriorityClass
 import com.wameed.vision.core.common.SafetyDecisionState
 import com.wameed.vision.core.contracts.CoordinateFrame
@@ -34,11 +35,12 @@ import com.wameed.vision.core.contracts.runtime.ServiceRuntimeAdapter
 import com.wameed.vision.core.contracts.spatial.ProximityBand
 import com.wameed.vision.core.contracts.spatial.SpatialFrameAssessment
 import com.wameed.vision.core.contracts.speech.SpeechDirective
+import com.wameed.vision.core.contracts.speech.SpeechMessageState
 import com.wameed.vision.core.contracts.speech.SpeechPolicyPort
 import com.wameed.vision.core.contracts.speech.SpeechPriorityClass
-import com.wameed.vision.core.contracts.voice.TtsAvailabilityState
 import com.wameed.vision.core.contracts.voice.TtsEnginePort
 import com.wameed.vision.core.coordination.ContextStore
+import com.wameed.vision.core.coordination.SerializedSpeechPlaybackCoordinator
 import com.wameed.vision.core.domain.SafetyDecisionRecord
 import com.wameed.vision.features.perception.DefaultObjectDetectionService
 import com.wameed.vision.features.perception.LivePerceptionPipeline
@@ -52,6 +54,8 @@ import com.wameed.vision.presentation.ExecutionSystemActivityConsole
 import com.wameed.vision.presentation.SystemConsoleTelemetry
 import com.wameed.vision.presentation.WameedAccessibilityStateHolder
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
@@ -70,6 +74,9 @@ internal data class RuntimeBridgeDeps(
     val ttsEngine: TtsEnginePort,
     val executionConsole: ExecutionSystemActivityConsole,
     val accessibilityStateHolder: WameedAccessibilityStateHolder,
+    val promotionExecutor: Executor = Executor { it.run() },
+    val playbackCoordinator: SerializedSpeechPlaybackCoordinator =
+        SerializedSpeechPlaybackCoordinator(clock, speechPolicy, ttsEngine),
 )
 
 /**
@@ -89,8 +96,30 @@ internal class LivePipelineRuntimeBridge(
     private val processingBusy = AtomicBoolean(false)
     private val lastSafetySpokenMsRef = AtomicLong(0L)
     private val lastSafetyKeyRef = AtomicReference<String?>(null)
+    private val lastSafetySubmittedIdRef = AtomicReference<OperationId?>(null)
+    private data class PendingBridgeSpeech(
+        val faceLabel: String?,
+    )
+
     private val lastFaceSpokenMsRef = AtomicLong(0L)
     private val lastFaceNameRef = AtomicReference<String?>(null)
+    private val pendingBridgeDirectives = ConcurrentHashMap<OperationId, PendingBridgeSpeech>()
+    internal val visibleRegisteredFaces = ConcurrentHashMap.newKeySet<String>()
+
+    init {
+        deps.speechPolicy.registerPromotionListener { promoted ->
+            val pending = pendingBridgeDirectives.remove(promoted.messageId) ?: return@registerPromotionListener
+            deps.promotionExecutor.execute {
+                deliverBridgeDirective(deps, promoted, pending.faceLabel) { spokenAtMs, spokenLabel ->
+                    lastFaceSpokenMsRef.set(spokenAtMs)
+                    lastFaceNameRef.set(spokenLabel)
+                }
+            }
+        }
+        deps.speechPolicy.registerDiscardListener { discarded, _ ->
+            pendingBridgeDirectives.remove(discarded.messageId)
+        }
+    }
 
     fun onYuvFrameExtracted(planes: ExtractedYuvPlaneData) {
         deps.liteRtDetector.stageYuvFrame(
@@ -243,18 +272,28 @@ internal class LivePipelineRuntimeBridge(
                     occurredAtMonotonicMs = nowMs,
                 ),
             )
-            speakViaTts(
-                deps = deps,
-                directive = SpeechDirective(
-                    messageId = deps.idGenerator.nextOperationId(),
-                    correlationId = deps.idGenerator.nextCorrelationId(),
-                    priorityClass = SpeechPriorityClass.USER_COMMAND_DIALOGUE,
-                    interruptible = true,
-                    deduplicationKey = "ocr-${nowMs / COOLDOWN_BUCKET_MS}",
-                    textPayload = summary,
-                    createdAtMonotonicMs = nowMs,
-                ),
+            val directive = SpeechDirective(
+                messageId = deps.idGenerator.nextOperationId(),
+                correlationId = deps.idGenerator.nextCorrelationId(),
+                priorityClass = SpeechPriorityClass.USER_COMMAND_DIALOGUE,
+                interruptible = true,
+                deduplicationKey = "ocr-${nowMs / COOLDOWN_BUCKET_MS}",
+                textPayload = summary,
+                createdAtMonotonicMs = nowMs,
+                validUntilMonotonicMs = nowMs + OCR_DIRECTIVE_TTL_MS,
             )
+            val states = deps.speechPolicy.messageStates().value
+            pendingBridgeDirectives.keys.removeIf { states[it] in TERMINAL_SPEECH_STATES }
+            pendingBridgeDirectives[directive.messageId] = PendingBridgeSpeech(faceLabel = null)
+            val submitState = (deps.speechPolicy.submit(directive) as? AppResult.Success)?.value
+            if (submitState != SpeechMessageState.QUEUED) {
+                pendingBridgeDirectives.remove(directive.messageId)
+            }
+            if (submitState == SpeechMessageState.STARTED) {
+                deps.promotionExecutor.execute {
+                    deliverBridgeDirective(deps, directive, faceLabel = null) { _, _ -> }
+                }
+            }
             onCompleted(summary)
         }
     }
@@ -321,64 +360,92 @@ internal class LivePipelineRuntimeBridge(
             )
         }
         val faceBoxes = deps.faceHelper.detectAndMatchFaces(sessionId)
-        val registered = faceBoxes.firstOrNull { it.isFaceBox && it.isRegisteredFace }
-        if (registered != null) {
-            announceFaceIfCooldownElapsed(registered)
-        }
+        val registeredFaces = faceBoxes.filter { it.isFaceBox && it.isRegisteredFace }
+        visibleRegisteredFaces.retainAll(registeredFaces.mapTo(HashSet()) { it.label })
+        registeredFaces.forEach(::announceFaceIfCooldownElapsed)
         deps.accessibilityStateHolder.updateLiveDetections(objectBoxes + faceBoxes)
         if (sequence == 1L || sequence % CONSOLE_SAMPLE_STRIDE == 0L) {
             refreshConsoleSnapshot()
         }
     }
 
-    private fun announceFaceIfCooldownElapsed(registered: DetectedBoxUiModel) {
+    internal fun announceFaceIfCooldownElapsed(registered: DetectedBoxUiModel) {
+        if (!visibleRegisteredFaces.add(registered.label)) return
         val nowMs = deps.clock.monotonicMillis()
+        val states = deps.speechPolicy.messageStates().value
+        pendingBridgeDirectives.keys.removeIf { states[it] in TERMINAL_SPEECH_STATES }
+        val activeFaceLabel = deps.speechPolicy.activeDirective().value?.let { active ->
+            if (active.priorityClass == SpeechPriorityClass.AMBIENT_DESCRIPTION &&
+                active.deduplicationKey == "face-${registered.label}"
+            ) {
+                registered.label
+            } else {
+                null
+            }
+        }
+        val pendingSameLabel = activeFaceLabel != null ||
+            pendingBridgeDirectives.values.any { it.faceLabel == registered.label }
         val recentlySpoken = lastFaceNameRef.get() == registered.label &&
             nowMs - lastFaceSpokenMsRef.get() < FACE_SPEECH_COOLDOWN_MS
-        if (!recentlySpoken) {
-            val spoken = speakViaTts(
-                deps = deps,
-                directive = SpeechDirective(
-                    messageId = deps.idGenerator.nextOperationId(),
-                    correlationId = deps.idGenerator.nextCorrelationId(),
-                    priorityClass = SpeechPriorityClass.USER_COMMAND_DIALOGUE,
-                    interruptible = true,
-                    deduplicationKey = "face-${registered.label}",
-                    textPayload = "أمامك ${registered.label} ${registered.approximateDistanceLabel}",
-                    createdAtMonotonicMs = nowMs,
-                ),
-            )
-            if (spoken) {
-                lastFaceSpokenMsRef.set(nowMs)
-                lastFaceNameRef.set(registered.label)
+        if (recentlySpoken || pendingSameLabel) return
+
+        val directive = SpeechDirective(
+            messageId = deps.idGenerator.nextOperationId(),
+            correlationId = deps.idGenerator.nextCorrelationId(),
+            priorityClass = SpeechPriorityClass.AMBIENT_DESCRIPTION,
+            interruptible = true,
+            deduplicationKey = "face-${registered.label}",
+            textPayload = "أمامك ${registered.label} ${registered.approximateDistanceLabel}",
+            createdAtMonotonicMs = nowMs,
+            validUntilMonotonicMs = nowMs + FACE_DIRECTIVE_TTL_MS,
+        )
+        pendingBridgeDirectives[directive.messageId] = PendingBridgeSpeech(faceLabel = registered.label)
+        val submitRes = deps.speechPolicy.submit(directive)
+        val submitState = (submitRes as? AppResult.Success)?.value
+        if (submitState != SpeechMessageState.QUEUED) {
+            pendingBridgeDirectives.remove(directive.messageId)
+        }
+        if (submitState == SpeechMessageState.STARTED) {
+            deps.promotionExecutor.execute {
+                deliverBridgeDirective(deps, directive, registered.label) { spokenAtMs, spokenLabel ->
+                    lastFaceSpokenMsRef.set(spokenAtMs)
+                    lastFaceNameRef.set(spokenLabel)
+                }
             }
         }
     }
 
-    private fun maybeSpeakSafetyDirective() {
+    internal fun maybeSpeakSafetyDirective() {
         val directive = deps.speechPolicy.activeDirective().value
-        val safety = deps.contextStore.currentSafetyDecision()
-        val isHazardAlert = safety.decisionState == SafetyDecisionState.HAZARD_DETECTED ||
-            safety.decisionState == SafetyDecisionState.POTENTIAL_HAZARD
-        if (directive == null || !isHazardAlert) return
+        val isSafetyOwnedDirective = directive != null && (
+            directive.priorityClass == SpeechPriorityClass.CRITICAL_SAFETY_ALERT ||
+                directive.priorityClass == SpeechPriorityClass.HIGH_PRIORITY_SAFETY_UPDATE
+            )
+        if (!isSafetyOwnedDirective) return
 
-        val nowMs = deps.clock.monotonicMillis()
-        val sameKey = lastSafetyKeyRef.get() == directive.deduplicationKey
-        if (sameKey && nowMs - lastSafetySpokenMsRef.get() < SPEECH_COOLDOWN_MS) return
+        if (lastSafetySubmittedIdRef.getAndSet(directive!!.messageId) == directive.messageId) return
 
-        val topCandidate = latestSpatialRef.get()?.hazardCandidates?.firstOrNull()
-        val firstLabel = deps.accessibilityStateHolder.uiState.value.detectedBoxes
-            .firstOrNull { !it.isFaceBox }?.label.orEmpty()
-        val localizedText = if (topCandidate != null &&
-            deps.ttsEngine.availabilityState.value == TtsAvailabilityState.READY_VERIFIED_OFFLINE
-        ) {
-            LiveDistanceAndSpeechFormatter.buildArabicSafetyAlert(topCandidate, firstLabel)
-        } else {
-            directive.textPayload
-        }
-        if (speakViaTts(deps, directive.copy(textPayload = localizedText))) {
-            lastSafetySpokenMsRef.set(nowMs)
-            lastSafetyKeyRef.set(directive.deduplicationKey)
+        var delegatedToCoordinator = false
+        try {
+            val safety = deps.contextStore.currentSafetyDecision()
+            val isHazardAlert = safety.decisionState == SafetyDecisionState.HAZARD_DETECTED ||
+                safety.decisionState == SafetyDecisionState.POTENTIAL_HAZARD
+            val nowMs = deps.clock.monotonicMillis()
+            val sameKey = lastSafetyKeyRef.get() == directive.deduplicationKey
+            val withinCooldown = sameKey && nowMs - lastSafetySpokenMsRef.get() < SPEECH_COOLDOWN_MS
+            if (isHazardAlert && !withinCooldown) {
+                val localizedText = resolveLocalizedSafetyText(deps, latestSpatialRef.get(), directive)
+                delegatedToCoordinator = true
+                val outcome = deps.playbackCoordinator.speakIfEligible(directive.copy(textPayload = localizedText))
+                if (outcome.spoken && outcome.failureError == null) {
+                    lastSafetySpokenMsRef.set(nowMs)
+                    lastSafetyKeyRef.set(directive.deduplicationKey)
+                }
+            }
+        } finally {
+            if (!delegatedToCoordinator) {
+                deps.speechPolicy.cancelIfActive(directive!!.messageId)
+            }
         }
     }
 
@@ -434,6 +501,14 @@ internal class LivePipelineRuntimeBridge(
         private const val FRAME_DEADLINE_MS = 1_500L
         private const val SPEECH_COOLDOWN_MS = 2_500L
         private const val FACE_SPEECH_COOLDOWN_MS = 5_000L
+        private const val FACE_DIRECTIVE_TTL_MS = 4_000L
+        private const val OCR_DIRECTIVE_TTL_MS = 10_000L
+        private val TERMINAL_SPEECH_STATES = setOf(
+            SpeechMessageState.CANCELLED,
+            SpeechMessageState.EXPIRED,
+            SpeechMessageState.COMPLETED,
+            SpeechMessageState.INTERRUPTED,
+        )
         private const val COOLDOWN_BUCKET_MS = 1_000L
         private const val CONSOLE_SAMPLE_STRIDE = 3L
         private const val LITERT_THREAD_BUDGET = 2
@@ -464,16 +539,5 @@ internal class LivePipelineRuntimeBridge(
             estimatedPeakRamMb = DEFAULT_EFFICIENTDET_RAM_MB,
             promotionStatus = ModelPromotionStatus.CANDIDATE,
         )
-    }
-}
-
-private fun speakViaTts(deps: RuntimeBridgeDeps, directive: SpeechDirective): Boolean {
-    val availability = deps.ttsEngine.availabilityState.value
-    return if (availability == TtsAvailabilityState.DEGRADED_NO_EGYPTIAN_OFFLINE_VOICE ||
-        availability == TtsAvailabilityState.UNAVAILABLE
-    ) {
-        false
-    } else {
-        deps.ttsEngine.speak(directive) is AppResult.Success
     }
 }

@@ -9,6 +9,7 @@ import com.wameed.vision.core.common.EvidenceCompleteness
 import com.wameed.vision.core.common.EvidenceValidity
 import com.wameed.vision.core.common.Freshness
 import com.wameed.vision.core.common.IdGenerator
+import com.wameed.vision.core.common.OperationId
 import com.wameed.vision.core.common.OperationOutcome
 import com.wameed.vision.core.common.RecoveryMechanism
 import com.wameed.vision.core.common.SessionId
@@ -33,6 +34,9 @@ import com.wameed.vision.core.contracts.voice.VoiceInteractionCoordinatorPort
 import com.wameed.vision.core.contracts.voice.VoiceTurnRequest
 import com.wameed.vision.core.contracts.voice.VoiceTurnResult
 import com.wameed.vision.core.coordination.EventRouter
+import com.wameed.vision.core.coordination.SerializedSpeechPlaybackCoordinator
+import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.Executor
 import java.util.concurrent.atomic.AtomicLong
 
 /**
@@ -53,6 +57,8 @@ data class VoicePipelineCollaborators(
     val dialogueStateMachine: MultiTurnDialogueStateMachine,
     val speechPolicy: SpeechPolicyPort,
     val eventRouter: EventRouter? = null,
+    val promotionExecutor: Executor = Executor { it.run() },
+    val playbackCoordinator: SerializedSpeechPlaybackCoordinator? = null,
 )
 
 /**
@@ -80,6 +86,27 @@ class VoiceInteractionPipeline(
     )
 
     private val sequenceCounter = AtomicLong(0L)
+    private val pendingQueuedDialogue = ConcurrentHashMap<OperationId, SessionId>()
+    private val resolvedPlaybackCoordinator = collaborators.playbackCoordinator ?: SerializedSpeechPlaybackCoordinator(
+        clock = clock,
+        speechPolicy = collaborators.speechPolicy,
+        ttsEngine = engines.ttsEngine,
+    )
+
+    internal val pendingQueuedCount: Int
+        get() = pendingQueuedDialogue.size
+
+    init {
+        collaborators.speechPolicy.registerPromotionListener { promoted ->
+            val sessionId = pendingQueuedDialogue.remove(promoted.messageId) ?: return@registerPromotionListener
+            collaborators.promotionExecutor.execute {
+                invokeTtsSafely(promoted, sessionId, clock.monotonicMillis())
+            }
+        }
+        collaborators.speechPolicy.registerDiscardListener { discarded, _ ->
+            pendingQueuedDialogue.remove(discarded.messageId)
+        }
+    }
 
     override fun handleVoiceTurn(request: VoiceTurnRequest): OperationOutcome<VoiceTurnResult> {
         val nowMs = clock.monotonicMillis()
@@ -92,8 +119,9 @@ class VoiceInteractionPipeline(
     }
 
     override fun interruptByUser(reason: String) {
-        collaborators.speechPolicy.cancelNormalSpeechByUser()
-        engines.ttsEngine.stopImmediately(reason)
+        resolvedPlaybackCoordinator.interruptByUser(reason)
+        val states = collaborators.speechPolicy.messageStates().value
+        pendingQueuedDialogue.keys.removeIf { states[it] in TERMINAL_SPEECH_STATES }
     }
 
     private fun checkMicActivationAndPermission(request: VoiceTurnRequest, nowMs: Long): DomainError? {
@@ -325,8 +353,14 @@ class VoiceInteractionPipeline(
             createdAtMonotonicMs = nowMs,
             validUntilMonotonicMs = nowMs + SPEECH_VALIDITY_WINDOW_MS,
         )
+        val preSubmitStates = collaborators.speechPolicy.messageStates().value
+        pendingQueuedDialogue.keys.removeIf { preSubmitStates[it] in TERMINAL_SPEECH_STATES }
+        pendingQueuedDialogue[directive.messageId] = request.sessionId
         val submitRes = collaborators.speechPolicy.submit(directive)
         val speechState = (submitRes as? AppResult.Success)?.value
+        if (speechState != SpeechMessageState.QUEUED) {
+            pendingQueuedDialogue.remove(directive.messageId)
+        }
         var ttsOutcome: TtsPlaybackOutcome? = null
 
         if (speechState == SpeechMessageState.STARTED) {
@@ -376,22 +410,7 @@ class VoiceInteractionPipeline(
         sessionId: SessionId,
         nowMs: Long,
     ): TtsPlaybackOutcome {
-        val speakRes = engines.ttsEngine.speak(directive)
-        val outcome = when (speakRes) {
-            is AppResult.Success -> speakRes.value
-            is AppResult.Failure -> TtsPlaybackOutcome(
-                messageId = directive.messageId,
-                availabilityState = engines.ttsEngine.availabilityState.value,
-                spoken = false,
-                interrupted = false,
-                failureError = speakRes.error,
-            )
-        }
-        if (outcome.spoken && !outcome.interrupted &&
-            collaborators.speechPolicy.activeDirective().value?.messageId == directive.messageId
-        ) {
-            collaborators.speechPolicy.markActiveCompleted()
-        }
+        val outcome = resolvedPlaybackCoordinator.speakIfEligible(directive)
         val statusToken = when {
             outcome.failureError != null -> "FAILED"
             outcome.interrupted -> "INTERRUPTED"
@@ -460,5 +479,11 @@ class VoiceInteractionPipeline(
         const val EVENT_TYPE_DIALOGUE_TURN = "voice.dialogue.turn.completed"
         const val EVENT_TYPE_TTS_STATUS = "voice.tts.status.changed"
         private const val SPEECH_VALIDITY_WINDOW_MS = 10_000L
+        private val TERMINAL_SPEECH_STATES = setOf(
+            SpeechMessageState.CANCELLED,
+            SpeechMessageState.EXPIRED,
+            SpeechMessageState.COMPLETED,
+            SpeechMessageState.INTERRUPTED,
+        )
     }
 }

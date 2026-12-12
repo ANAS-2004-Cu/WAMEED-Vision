@@ -3,6 +3,8 @@ package com.wameed.vision.features.agent
 import com.wameed.vision.core.common.AppResult
 import com.wameed.vision.core.common.CorrelationId
 import com.wameed.vision.core.common.DeterministicIdGenerator
+import com.wameed.vision.core.common.DomainError
+import com.wameed.vision.core.common.ErrorCategory
 import com.wameed.vision.core.common.EventId
 import com.wameed.vision.core.common.EvidenceCompleteness
 import com.wameed.vision.core.common.EvidenceReference
@@ -13,9 +15,13 @@ import com.wameed.vision.core.common.Freshness
 import com.wameed.vision.core.common.HazardSeverity
 import com.wameed.vision.core.common.IdempotencyKey
 import com.wameed.vision.core.common.PriorityClass
+import com.wameed.vision.core.common.RecoveryMechanism
 import com.wameed.vision.core.common.SafetyDecisionState
 import com.wameed.vision.core.common.SessionId
 import com.wameed.vision.core.common.SystemResourceState
+import com.wameed.vision.core.common.TaskId
+import com.wameed.vision.core.contracts.BufferDescriptor
+import com.wameed.vision.core.contracts.BufferPoolKind
 import com.wameed.vision.core.contracts.EventSchemaRegistry
 import com.wameed.vision.core.contracts.EventValidator
 import com.wameed.vision.core.contracts.agent.AgentExecutionRequest
@@ -35,22 +41,33 @@ import com.wameed.vision.core.contracts.persistence.ConsentRegistryPort
 import com.wameed.vision.core.contracts.persistence.ConsentScope
 import com.wameed.vision.core.contracts.persistence.ConsentStatus
 import com.wameed.vision.core.contracts.persistence.UserProfileId
+import com.wameed.vision.core.coordination.CoordinatedTaskDescriptor
 import com.wameed.vision.core.coordination.DefaultBufferLeaseManager
 import com.wameed.vision.core.coordination.DefaultContextStore
 import com.wameed.vision.core.coordination.DefaultEventRouter
 import com.wameed.vision.core.coordination.DefaultResourceScheduler
 import com.wameed.vision.core.coordination.DefaultTaskCoordinator
 import com.wameed.vision.core.coordination.InMemoryIdempotencyStore
+import com.wameed.vision.core.coordination.TaskCoordinator
+import com.wameed.vision.core.coordination.TaskRecord
+import com.wameed.vision.core.coordination.TaskState
 import com.wameed.vision.core.domain.SafetyDecisionRecord
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import org.junit.jupiter.api.Assertions.assertEquals
 import org.junit.jupiter.api.Assertions.assertFalse
 import org.junit.jupiter.api.Assertions.assertTrue
 import org.junit.jupiter.api.Test
+import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicInteger
 
 class AgentOrchestratorFeaturesTest {
@@ -273,6 +290,436 @@ class AgentOrchestratorFeaturesTest {
             assertEquals(ExecutionStatus.COMPLETED, safety.executionStatus)
         }
 
+    @Test
+    fun `bounded tool executor frees slots across sequential calls replays and runtime failures`() =
+        runBlocking {
+            val h = AgentHarness()
+            h.registerTool(
+                h.simpleTool(
+                    SimpleToolConfig("perception.read_scene", AgentToolCapability.READ_SCENE_PERCEPTION, "Door ahead"),
+                ),
+            )
+            h.registerTool(
+                h.simpleTool(
+                    SimpleToolConfig(
+                        toolId = "memory.register_object",
+                        capability = AgentToolCapability.REGISTER_PERSONAL_OBJECT,
+                        summary = "Saved",
+                        privilege = ToolPrivilegeLevel.MUTATING_LOCAL_MEMORY,
+                        requiresIdempotency = true,
+                    ),
+                ),
+            )
+
+            for (i in 1..6) {
+                val out = h.orchestrator().executeRequest(h.userRequest("إيه اللي قدامي $i"))
+                assertEquals(ExecutionStatus.COMPLETED, out.executionStatus)
+            }
+            assertEquals(0, h.scheduler.activeTaskCount())
+
+            val key = IdempotencyKey("save-once")
+            val firstSave = h.orchestrator().executeRequest(h.userRequest("احفظ مفاتيح", idempotencyKey = key))
+            val dupSave = h.orchestrator().executeRequest(h.userRequest("احفظ مفاتيح", idempotencyKey = key))
+            assertEquals(ExecutionStatus.COMPLETED, firstSave.executionStatus)
+            assertEquals(ExecutionStatus.COMPLETED, dupSave.executionStatus)
+            assertEquals(0, h.scheduler.activeTaskCount())
+
+            val throwingTool = object : AgentToolHandler {
+                override val spec = AgentToolSpec(
+                    toolId = "memory.search_object",
+                    version = "1.0.0",
+                    capability = AgentToolCapability.SEARCH_PERSONAL_OBJECT,
+                    privilegeLevel = ToolPrivilegeLevel.READ_ONLY_CONTEXT,
+                    priorityClass = PriorityClass.INTERACTIVE_FOREGROUND,
+                    timeoutMs = SHORT_TIMEOUT_MS * 40,
+                )
+                override suspend fun invoke(request: ToolInvocationRequest): ToolInvocationOutput {
+                    error("tool crashed")
+                }
+            }
+            h.registerTool(throwingTool)
+            val failedOutcome = h.orchestrator().executeRequest(h.userRequest("فين المفاتيح؟"))
+            assertEquals(ExecutionStatus.FAILED, failedOutcome.executionStatus)
+            assertEquals(0, h.scheduler.activeTaskCount())
+        }
+
+    @Test
+    fun `bounded tool executor cancels cleanly on coroutine cancellation and frees scheduler slot`() =
+        runBlocking {
+            val h = AgentHarness()
+            val entered = AtomicBoolean(false)
+            val suspendingTool = object : AgentToolHandler {
+                override val spec = AgentToolSpec(
+                    toolId = "memory.recognize_place",
+                    version = "1.0.0",
+                    capability = AgentToolCapability.RECOGNIZE_KNOWN_PLACE,
+                    privilegeLevel = ToolPrivilegeLevel.READ_ONLY_CONTEXT,
+                    priorityClass = PriorityClass.INTERACTIVE_FOREGROUND,
+                    timeoutMs = LONG_DELAY_MS * 10,
+                )
+                override suspend fun invoke(request: ToolInvocationRequest): ToolInvocationOutput {
+                    entered.set(true)
+                    delay(LONG_DELAY_MS * 5)
+                    return h.okOutput(spec, request, "Place")
+                }
+            }
+            h.registerTool(suspendingTool)
+            val exec = BoundedAgentToolExecutor(h.clock, h.ids, h.registry, h.taskCoordinator, h.idempotencyStore)
+            val cancelTaskId = h.ids.nextTaskId()
+            val deferred = async {
+                exec.execute(
+                    PlannedToolStep(suspendingTool.spec, "test", emptyMap()),
+                    h.toolRequest(cancelTaskId, suspendingTool.spec.toolId),
+                )
+            }
+            while (!entered.get()) delay(5L)
+            deferred.cancel()
+            runCatching { deferred.await() }
+            assertEquals(TaskState.CANCELLED, h.taskCoordinator.stateOf(cancelTaskId))
+            assertEquals(0, h.scheduler.activeTaskCount())
+        }
+
+    @Test
+    fun `bounded tool executor refuses tool invocation when startTask fails and leaks zero ghost slots`() =
+        runBlocking {
+            val h = AgentHarness()
+            val invocations = AtomicInteger(0)
+            h.registerTool(
+                h.simpleTool(
+                    SimpleToolConfig(
+                        toolId = "perception.read_scene",
+                        capability = AgentToolCapability.READ_SCENE_PERCEPTION,
+                        summary = "Door ahead",
+                        onInvoke = { invocations.incrementAndGet() },
+                    ),
+                ),
+            )
+            val exec = BoundedAgentToolExecutor(h.clock, h.ids, h.registry, h.taskCoordinator, h.idempotencyStore)
+            val blockers = (1..3).map {
+                h.ids.nextTaskId().also { id ->
+                    val desc = CoordinatedTaskDescriptor(
+                        id,
+                        h.sessionId,
+                        PriorityClass.INTERACTIVE_FOREGROUND,
+                        h.clock.monotonicMillis(),
+                    )
+                    h.taskCoordinator.submit(desc)
+                    h.taskCoordinator.startTask(id)
+                }
+            }
+            val blockedStep = PlannedToolStep(h.registry.findById("perception.read_scene")!!, "saturated", emptyMap())
+            val satTaskId = h.ids.nextTaskId()
+            val startFailOut = exec.execute(blockedStep, h.toolRequest(satTaskId, blockedStep.spec.toolId))
+            assertEquals(ExecutionStatus.FAILED, startFailOut.executionStatus)
+            assertEquals("INVALID_TASK_START", startFailOut.error?.errorCode)
+            assertEquals(0, invocations.get())
+            assertEquals(TaskState.FAILED, h.taskCoordinator.stateOf(satTaskId))
+            blockers.forEach { h.taskCoordinator.completeTask(it, succeeded = true) }
+            assertEquals(0, h.scheduler.activeTaskCount())
+        }
+
+    @Test
+    fun `bounded tool executor prevents slot leak on queued to admitted startTask race`() = runBlocking {
+        val h = AgentHarness()
+        val invocations = AtomicInteger(0)
+        h.registerTool(
+            h.simpleTool(
+                SimpleToolConfig(
+                    toolId = "perception.read_scene",
+                    capability = AgentToolCapability.READ_SCENE_PERCEPTION,
+                    summary = "Door ahead",
+                    onInvoke = { invocations.incrementAndGet() },
+                ),
+            ),
+        )
+        val blockers = (1..3).map { idx ->
+            h.ids.nextTaskId().also { id ->
+                h.taskCoordinator.submit(
+                    CoordinatedTaskDescriptor(id, h.sessionId, PriorityClass.INTERACTIVE_FOREGROUND, 10_000L + idx),
+                )
+                h.taskCoordinator.startTask(id)
+            }
+        }
+        val raceCoordinator = object : TaskCoordinator by h.taskCoordinator {
+            override fun startTask(taskId: TaskId): AppResult<TaskRecord> {
+                val res = h.taskCoordinator.startTask(taskId)
+                // Concurrently free a slot immediately after startTask failed while QUEUED
+                h.taskCoordinator.completeTask(blockers.first(), succeeded = true)
+                return res
+            }
+        }
+        val exec = BoundedAgentToolExecutor(h.clock, h.ids, h.registry, raceCoordinator, h.idempotencyStore)
+        val step = PlannedToolStep(h.registry.findById("perception.read_scene")!!, "race", emptyMap())
+        val racedTaskId = h.ids.nextTaskId()
+        val out = exec.execute(step, h.toolRequest(racedTaskId, step.spec.toolId))
+
+        assertEquals(ExecutionStatus.FAILED, out.executionStatus)
+        assertEquals(0, invocations.get())
+        assertEquals(TaskState.FAILED, h.taskCoordinator.stateOf(racedTaskId))
+        assertEquals(2, h.scheduler.activeTaskCount())
+        blockers.drop(1).forEach { h.taskCoordinator.completeTask(it, succeeded = true) }
+        assertEquals(0, h.scheduler.activeTaskCount())
+    }
+
+    @Test
+    fun `bounded tool executor surfaces completeTask failures without masking primary errors`() = runBlocking {
+        val h = AgentHarness()
+        h.registerTool(
+            h.simpleTool(SimpleToolConfig("perception.read_scene", AgentToolCapability.READ_SCENE_PERCEPTION, "Ok")),
+        )
+        val crashingSpec = AgentToolSpec(
+            toolId = "memory.search_object",
+            version = "1.0.0",
+            capability = AgentToolCapability.SEARCH_PERSONAL_OBJECT,
+            privilegeLevel = ToolPrivilegeLevel.READ_ONLY_CONTEXT,
+            priorityClass = PriorityClass.INTERACTIVE_FOREGROUND,
+            timeoutMs = LONG_DELAY_MS * 10,
+        )
+        h.registerTool(
+            object : AgentToolHandler {
+                override val spec = crashingSpec
+                override suspend fun invoke(request: ToolInvocationRequest): ToolInvocationOutput =
+                    error("tool runtime boom")
+            },
+        )
+        val failingCoord = failingCleanupCoordinator(h)
+        val exec = BoundedAgentToolExecutor(h.clock, h.ids, h.registry, failingCoord, h.idempotencyStore)
+
+        val okStep = PlannedToolStep(h.registry.findById("perception.read_scene")!!, "ok", emptyMap())
+        val okFail = exec.execute(okStep, h.toolRequest(h.ids.nextTaskId(), okStep.spec.toolId))
+        assertEquals(ExecutionStatus.FAILED, okFail.executionStatus)
+        assertEquals("TOOL_COMPLETE_FAILED", okFail.error?.errorCode)
+        assertTrue("TASK_CLEANUP_FAILED:TOOL_COMPLETE_FAILED" in okFail.warnings)
+
+        val errStep = PlannedToolStep(crashingSpec, "crash", emptyMap())
+        val errOut = exec.execute(errStep, h.toolRequest(h.ids.nextTaskId(), errStep.spec.toolId))
+        assertEquals(ExecutionStatus.FAILED, errOut.executionStatus)
+        assertEquals("TOOL_RUNTIME_FAILURE", errOut.error?.errorCode)
+        assertTrue(errOut.error?.diagnosticMessage?.contains("TOOL_COMPLETE_FAILED") == true)
+        assertTrue("TASK_CLEANUP_FAILED:TOOL_COMPLETE_FAILED" in errOut.warnings)
+    }
+
+    @Test
+    fun `bounded tool executor attaches cancellation cleanup failure as suppressed exception`() = runBlocking {
+        val h = AgentHarness()
+        val holderStarted = CompletableDeferred<Unit>()
+        val releaseHolder = CompletableDeferred<Unit>()
+        val cancelSpec = AgentToolSpec(
+            toolId = "memory.recognize_place",
+            version = "1.0.0",
+            capability = AgentToolCapability.RECOGNIZE_KNOWN_PLACE,
+            privilegeLevel = ToolPrivilegeLevel.READ_ONLY_CONTEXT,
+            priorityClass = PriorityClass.INTERACTIVE_FOREGROUND,
+            timeoutMs = LONG_DELAY_MS * 10,
+        )
+        h.registerTool(
+            object : AgentToolHandler {
+                override val spec = cancelSpec
+                override suspend fun invoke(request: ToolInvocationRequest): ToolInvocationOutput {
+                    holderStarted.complete(Unit)
+                    releaseHolder.await()
+                    return h.okOutput(cancelSpec, request, "done")
+                }
+            },
+        )
+        val exec = BoundedAgentToolExecutor(
+            h.clock, h.ids, h.registry, failingCleanupCoordinator(h), h.idempotencyStore,
+        )
+        var capturedCancel: CancellationException? = null
+        val job = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                exec.execute(
+                    PlannedToolStep(cancelSpec, "cancel", emptyMap()),
+                    h.toolRequest(h.ids.nextTaskId(), cancelSpec.toolId),
+                )
+            } catch (ce: CancellationException) {
+                capturedCancel = ce
+                throw ce
+            }
+        }
+        holderStarted.await()
+        job.cancelAndJoin()
+        assertTrue(capturedCancel!!.suppressed.any { it.message?.contains("TOOL_CANCEL_CLEANUP_FAILED") == true })
+    }
+
+    @Test
+    fun `bounded tool executor cancels semaphore waiter deterministically without invoking handler`() = runBlocking {
+        val h = AgentHarness()
+        val holderAcquired = CompletableDeferred<Unit>()
+        val releaseHolder = CompletableDeferred<Unit>()
+        val waiterInvocations = AtomicInteger(0)
+        val mutexSpec = AgentToolSpec(
+            toolId = "memory.recognize_place",
+            version = "1.0.0",
+            capability = AgentToolCapability.RECOGNIZE_KNOWN_PLACE,
+            privilegeLevel = ToolPrivilegeLevel.READ_ONLY_CONTEXT,
+            priorityClass = PriorityClass.INTERACTIVE_FOREGROUND,
+            timeoutMs = LONG_DELAY_MS * 10,
+            maxConcurrency = 1,
+        )
+        h.registerTool(
+            object : AgentToolHandler {
+                override val spec = mutexSpec
+                override suspend fun invoke(request: ToolInvocationRequest): ToolInvocationOutput {
+                    if (request.arguments["role"] == "waiter") {
+                        waiterInvocations.incrementAndGet()
+                        return h.okOutput(mutexSpec, request, "waiter")
+                    }
+                    holderAcquired.complete(Unit)
+                    releaseHolder.await()
+                    return h.okOutput(mutexSpec, request, "holder")
+                }
+            },
+        )
+        val exec = BoundedAgentToolExecutor(h.clock, h.ids, h.registry, h.taskCoordinator, h.idempotencyStore)
+        val step = PlannedToolStep(mutexSpec, "mutex", emptyMap())
+        val holderTaskId = h.ids.nextTaskId()
+        val waiterTaskId = h.ids.nextTaskId()
+
+        val holderDeferred = async(start = CoroutineStart.UNDISPATCHED) {
+            exec.execute(step, h.toolRequest(holderTaskId, mutexSpec.toolId))
+        }
+        holderAcquired.await()
+
+        val waiterJob = launch(start = CoroutineStart.UNDISPATCHED) {
+            val waiterReq = h.toolRequest(waiterTaskId, mutexSpec.toolId).copy(arguments = mapOf("role" to "waiter"))
+            exec.execute(step, waiterReq)
+        }
+        waiterJob.cancelAndJoin()
+        assertEquals(0, waiterInvocations.get())
+        assertEquals(TaskState.CANCELLED, h.taskCoordinator.stateOf(waiterTaskId))
+
+        releaseHolder.complete(Unit)
+        assertEquals(ExecutionStatus.COMPLETED, holderDeferred.await().executionStatus)
+        assertEquals(TaskState.COMPLETED, h.taskCoordinator.stateOf(holderTaskId))
+        assertEquals(0, h.scheduler.activeTaskCount())
+    }
+
+    @Test
+    fun `bounded tool executor preserves TIMED_OUT when CANCELLATION_REQUESTED carries timeout error`() =
+        runBlocking {
+            val h = AgentHarness()
+            val bufferId = h.ids.nextBufferId()
+            h.leaseManager.allocate(
+                BufferDescriptor(bufferId, h.sessionId, BufferPoolKind.LIVE_FRAME, 256L, 10_000L, 12_000L, 1L),
+            )
+            h.leaseManager.publish(bufferId)
+            val lease = (h.leaseManager.acquireLease(bufferId, "agent-native") as AppResult.Success).value
+            val workId = h.ids.nextOperationId()
+
+            val timedOutNativeSpec = AgentToolSpec(
+                toolId = "perception.read_scene",
+                version = "1.0.0",
+                capability = AgentToolCapability.READ_SCENE_PERCEPTION,
+                privilegeLevel = ToolPrivilegeLevel.READ_ONLY_CONTEXT,
+                priorityClass = PriorityClass.INTERACTIVE_FOREGROUND,
+                timeoutMs = LONG_DELAY_MS * 10,
+            )
+            h.registerTool(
+                object : AgentToolHandler {
+                    override val spec = timedOutNativeSpec
+                    override suspend fun invoke(request: ToolInvocationRequest): ToolInvocationOutput {
+                        h.taskCoordinator.attachNativeWork(request.taskId, lease, workId)
+                        h.taskCoordinator.timeoutTask(request.taskId)
+                        return h.okOutput(timedOutNativeSpec, request, "late-native")
+                    }
+                },
+            )
+            val exec = BoundedAgentToolExecutor(h.clock, h.ids, h.registry, h.taskCoordinator, h.idempotencyStore)
+            val timeoutStep = PlannedToolStep(timedOutNativeSpec, "native-to", emptyMap())
+            val toTaskId = h.ids.nextTaskId()
+            val toOut = exec.execute(timeoutStep, h.toolRequest(toTaskId, timedOutNativeSpec.toolId))
+            assertEquals(TaskState.CANCELLATION_REQUESTED, h.taskCoordinator.stateOf(toTaskId))
+            assertEquals(ExecutionStatus.TIMED_OUT, toOut.executionStatus)
+
+            h.taskCoordinator.confirmNativeWorkCompleted(toTaskId, workId)
+            h.leaseManager.releaseLease(lease.leaseId)
+            assertEquals(TaskState.TIMED_OUT, h.taskCoordinator.stateOf(toTaskId))
+            assertEquals(0, h.scheduler.activeTaskCount())
+        }
+
+    @Test
+    fun `bounded tool executor appends timeoutTask cleanup failure diagnostic only once`() = runBlocking {
+        val h = AgentHarness()
+        val slowSpec = AgentToolSpec(
+            toolId = "memory.search_object",
+            version = "1.0.0",
+            capability = AgentToolCapability.SEARCH_PERSONAL_OBJECT,
+            privilegeLevel = ToolPrivilegeLevel.READ_ONLY_CONTEXT,
+            priorityClass = PriorityClass.INTERACTIVE_FOREGROUND,
+            timeoutMs = SHORT_TIMEOUT_MS,
+        )
+        h.registerTool(
+            object : AgentToolHandler {
+                override val spec = slowSpec
+                override suspend fun invoke(request: ToolInvocationRequest): ToolInvocationOutput {
+                    delay(LONG_DELAY_MS)
+                    return h.okOutput(slowSpec, request, "never")
+                }
+            },
+        )
+        val failingTimeoutCoord = object : TaskCoordinator by h.taskCoordinator {
+            override fun timeoutTask(taskId: TaskId): AppResult<TaskRecord> = AppResult.Failure(
+                DomainError(
+                    errorCode = "TIMEOUT_RPC_FAILED",
+                    category = ErrorCategory.INTERNAL_ERROR,
+                    recoverable = false,
+                    retryable = false,
+                    recommendedRecovery = RecoveryMechanism.ISOLATE,
+                    taskId = taskId,
+                    source = "FailingTimeoutCoord",
+                    occurredAtMonotonicMs = h.clock.monotonicMillis(),
+                    diagnosticMessage = "timeout transition failed",
+                ),
+            )
+        }
+        val exec = BoundedAgentToolExecutor(h.clock, h.ids, h.registry, failingTimeoutCoord, h.idempotencyStore)
+        val out = exec.execute(
+            PlannedToolStep(slowSpec, "slow", emptyMap()),
+            h.toolRequest(h.ids.nextTaskId(), slowSpec.toolId),
+        )
+        assertEquals(ExecutionStatus.TIMED_OUT, out.executionStatus)
+        assertTrue("TASK_CLEANUP_FAILED:TIMEOUT_RPC_FAILED" in out.warnings)
+        val diag = out.error?.diagnosticMessage.orEmpty()
+        assertEquals(1, Regex("cleanupFailure=TIMEOUT_RPC_FAILED").findAll(diag).count())
+    }
+
+    private fun failingCleanupCoordinator(h: AgentHarness): TaskCoordinator =
+        object : TaskCoordinator by h.taskCoordinator {
+            override fun completeTask(
+                taskId: TaskId,
+                succeeded: Boolean,
+                error: DomainError?,
+            ): AppResult<TaskRecord> = AppResult.Failure(
+                DomainError(
+                    errorCode = "TOOL_COMPLETE_FAILED",
+                    category = ErrorCategory.INTERNAL_ERROR,
+                    recoverable = false,
+                    retryable = false,
+                    recommendedRecovery = RecoveryMechanism.ISOLATE,
+                    taskId = taskId,
+                    source = "FailingCoord",
+                    occurredAtMonotonicMs = h.clock.monotonicMillis(),
+                    diagnosticMessage = "completeTask failure",
+                ),
+            )
+
+            override fun requestCancellation(taskId: TaskId, reasonCode: String): AppResult<TaskRecord> =
+                AppResult.Failure(
+                    DomainError(
+                        errorCode = "TOOL_CANCEL_CLEANUP_FAILED",
+                        category = ErrorCategory.INTERNAL_ERROR,
+                        recoverable = false,
+                        retryable = false,
+                        recommendedRecovery = RecoveryMechanism.ISOLATE,
+                        taskId = taskId,
+                        source = "FailingCoord",
+                        occurredAtMonotonicMs = h.clock.monotonicMillis(),
+                        diagnosticMessage = "cancel failure",
+                    ),
+                )
+        }
+
     companion object {
         private const val SHORT_TIMEOUT_MS = 25L
         private const val LONG_DELAY_MS = 200L
@@ -347,6 +794,20 @@ private class AgentHarness {
         untrustedOcrContext = ocrContext,
         idempotencyKey = idempotencyKey,
         nowMonotonicMs = clock.monotonicMillis(),
+    )
+
+    fun toolRequest(
+        taskId: com.wameed.vision.core.common.TaskId,
+        toolId: String,
+    ) = ToolInvocationRequest(
+        invocationId = ids.nextOperationId(),
+        taskId = taskId,
+        correlationId = CorrelationId("corr-$toolId"),
+        sessionId = sessionId,
+        profileId = profile,
+        toolId = toolId,
+        trustSource = ToolInputTrustSource.DIRECT_USER_VOICE_COMMAND,
+        requestedAtMonotonicMs = clock.monotonicMillis(),
     )
 
     fun simpleTool(cfg: SimpleToolConfig): AgentToolHandler {
