@@ -118,6 +118,14 @@ interface TaskCoordinator {
 
     fun confirmNativeWorkCompleted(taskId: TaskId, workId: OperationId): AppResult<TaskRecord>
 
+    fun completeTask(
+        taskId: TaskId,
+        succeeded: Boolean,
+        error: DomainError? = null,
+    ): AppResult<TaskRecord> = AppResult.Failure(
+        taskDomainError("COMPLETE_UNSUPPORTED", ErrorCategory.INTERNAL_ERROR, taskId, 0L),
+    )
+
     fun <T : Any> deliverContextResult(taskId: TaskId, update: ContextUpdate<T>): OperationOutcome<ContextEntry<T>>
 
     fun stateOf(taskId: TaskId): TaskState?

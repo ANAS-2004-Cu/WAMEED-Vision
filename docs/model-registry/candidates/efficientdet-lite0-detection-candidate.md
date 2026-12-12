@@ -11,20 +11,21 @@
   "role": "FALLBACK_1",
   "runtime": "LITERT",
   "execution_provider": "CPU",
-  "version": "int8-v1",
-  "source_url": "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite",
-  "size_bytes": 4602795,
-  "sha256": "0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb",
+  "version": "task-metadata-v1",
+  "source_url": "https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/object_detection/android/lite-model_efficientdet_lite0_detection_metadata_1.tflite",
+  "size_bytes": 4563519,
+  "sha256": "2e04c53bfeac0ac2a30c057c7e2a777594ce39baaac35a92f74fb1e8c4fc4e0b",
   "promotion_stage": "CANDIDATE",
-  "license_spdx_or_ref": "Apache-2.0 (MediaPipe / Google TensorFlow Model Garden)",
+  "license_spdx_or_ref": "Apache-2.0 (TensorFlow Lite Model Garden / Task Library)",
   "input_spec": {
     "tensor_format": "RGB uint8 [1, 320, 320, 3]",
     "coordinate_frame": "IMAGE_FRAME",
-    "labels_embedded": "labels.txt (90 COCO classes)"
+    "outputs": "4-tensor TFLite_Detection_PostProcess (location [1,25,4], category [1,25], score [1,25], count [1])",
+    "labels_embedded": "labelmap.txt (90 COCO classes)"
   }
 }
 ```
 
 ## Mandatory Gate Notes (`Phase 3`, Sec. 4 & 13)
-1. Bundled into the APK at build time for real offline CPU (`XNNPACK`) object detection bring-up while remaining strictly in `CANDIDATE` promotion status until benchmarked and validated on physical **Samsung Galaxy A23** hardware.
+1. Bundled into the APK at build time with post-processed `TFLite_Detection_PostProcess` outputs (`UINT8` input) while remaining strictly in `CANDIDATE` promotion status until benchmarked and validated on physical **Samsung Galaxy A23** hardware.
 2. Any SHA-256 mismatch aborts `:app:provisionOfflineModels` and causes runtime verification in `Sha256ModelIntegrityVerifier` / `LiteRtObjectDetectorAdapter` to reject the artifact.

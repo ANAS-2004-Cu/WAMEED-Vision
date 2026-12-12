@@ -11,10 +11,10 @@ import android.view.View
 import com.wameed.vision.presentation.DetectedBoxUiModel
 
 /**
- * High-contrast accessible camera bounding-box overlay (`NFR 5.7`, `WP-11`).
+ * High-contrast accessible camera bounding-box overlay (`NFR 5.7`, `WP-11`, `WP-12`).
  *
- * Uses stroke style, icon tags (`[!]`, `[+]`), label + confidence percentage + relative direction
- * rather than color alone.
+ * Renders object hazard boxes and consented/unregistered face boxes with stroke patterns,
+ * symbol tags (`[!]`, `[+]`, `[F]`, `[?]`), relative direction, and approximate non-metric depth.
  */
 class BoundingBoxOverlayView @JvmOverloads constructor(
     context: Context,
@@ -44,6 +44,19 @@ class BoundingBoxOverlayView @JvmOverloads constructor(
         strokeWidth = NORMAL_STROKE_PX
     }
 
+    private val registeredFacePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#64D2FF")
+        style = Paint.Style.STROKE
+        strokeWidth = FACE_STROKE_PX
+    }
+
+    private val unregisteredFacePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = Color.parseColor("#FFD60A")
+        style = Paint.Style.STROKE
+        strokeWidth = FACE_STROKE_PX
+        pathEffect = DashPathEffect(floatArrayOf(DASH_ON_PX, DASH_OFF_PX), 0f)
+    }
+
     private val labelBackgroundPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.parseColor("#CC0A0A0C")
         style = Paint.Style.FILL
@@ -64,8 +77,12 @@ class BoundingBoxOverlayView @JvmOverloads constructor(
             "No objects detected in current camera frame"
         } else {
             newBoxes.joinToString("; ") { box ->
-                val prefix = if (box.isCriticalHazard) "Critical " else ""
-                "$prefix${box.label} ${box.confidencePercent} percent ${box.directionLabel} ${box.proximityLabel}"
+                val dist = if (box.approximateDistanceLabel.isNotBlank()) {
+                    " ${box.approximateDistanceLabel}"
+                } else {
+                    ""
+                }
+                "${box.label} ${box.confidencePercent}% ${box.directionLabel}$dist"
             }
         }
         invalidate()
@@ -96,17 +113,21 @@ class BoundingBoxOverlayView @JvmOverloads constructor(
         val bottom = (box.bottomNormalized * canvasH).coerceIn(top, canvasH)
         scratchRect.set(left, top, right, bottom)
 
-        val strokePaint = when {
-            box.isCriticalHazard -> hazardBoxPaint
-            box.proximityLabel.contains("NEAR", ignoreCase = true) ||
-                box.proximityLabel.contains("IMMEDIATE", ignoreCase = true) -> nearBoxPaint
-            else -> standardBoxPaint
-        }
+        val strokePaint = selectPaint(box)
         canvas.drawRoundRect(scratchRect, BOX_RADIUS_PX, BOX_RADIUS_PX, strokePaint)
 
-        val tagPrefix = if (box.isCriticalHazard) "[!]" else "[+]"
-        val caption = "$tagPrefix ${box.label} ${box.confidencePercent}% | " +
-            "${box.directionLabel} | ${box.proximityLabel}"
+        val tagPrefix = when {
+            box.isFaceBox && box.isRegisteredFace -> "[F]"
+            box.isFaceBox -> "[?]"
+            box.isCriticalHazard -> "[!]"
+            else -> "[+]"
+        }
+        val distPart = if (box.approximateDistanceLabel.isNotBlank()) {
+            " • ${box.approximateDistanceLabel}"
+        } else {
+            ""
+        }
+        val caption = "$tagPrefix ${box.label} ${box.confidencePercent}% • ${box.directionLabel}$distPart"
         val textWidth = labelTextPaint.measureText(caption)
         val pillTop = (top - LABEL_HEIGHT_PX).coerceAtLeast(0f)
         val pillRight = (left + textWidth + LABEL_HORIZONTAL_PAD_PX).coerceAtMost(canvasW)
@@ -120,14 +141,25 @@ class BoundingBoxOverlayView @JvmOverloads constructor(
         )
     }
 
+    private fun selectPaint(box: DetectedBoxUiModel): Paint = when {
+        box.isFaceBox && box.isRegisteredFace -> registeredFacePaint
+        box.isFaceBox -> unregisteredFacePaint
+        box.isCriticalHazard -> hazardBoxPaint
+        box.proximityLabel.contains("NEAR", ignoreCase = true) ||
+            box.proximityLabel.contains("IMMEDIATE", ignoreCase = true) ||
+            box.proximityLabel.contains("قريب") -> nearBoxPaint
+        else -> standardBoxPaint
+    }
+
     companion object {
         private const val CRITICAL_STROKE_PX = 8f
+        private const val FACE_STROKE_PX = 6f
         private const val NORMAL_STROKE_PX = 5f
         private const val DASH_ON_PX = 18f
         private const val DASH_OFF_PX = 8f
         private const val BOX_RADIUS_PX = 10f
         private const val PILL_RADIUS_PX = 6f
-        private const val LABEL_TEXT_PX = 34f
+        private const val LABEL_TEXT_PX = 32f
         private const val LABEL_HEIGHT_PX = 46f
         private const val LABEL_HORIZONTAL_PAD_PX = 20f
         private const val LABEL_TEXT_OFFSET_X = 10f

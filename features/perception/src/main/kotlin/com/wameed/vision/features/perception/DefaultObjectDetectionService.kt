@@ -164,6 +164,6 @@ class DefaultObjectDetectionService(
     }
 
     companion object {
-        const val DEFAULT_VALIDITY_WINDOW_MS = 500L
+        const val DEFAULT_VALIDITY_WINDOW_MS = 1_500L
     }
 }

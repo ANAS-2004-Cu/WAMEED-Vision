@@ -149,6 +149,28 @@ class DefaultTaskCoordinator(
         }
     }
 
+    override fun completeTask(
+        taskId: TaskId,
+        succeeded: Boolean,
+        error: DomainError?,
+    ): AppResult<TaskRecord> {
+        val nowMs = clock.monotonicMillis()
+        return synchronized(lock) {
+            val entry = tasks[taskId]
+            when {
+                entry == null -> missingTaskFailure(taskId, nowMs)
+                entry.state in TERMINAL_OR_CANCELLING_STATES -> AppResult.Success(entry.toRecord())
+                else -> {
+                    entry.state = if (succeeded) TaskState.COMPLETED else TaskState.FAILED
+                    entry.terminalError = if (succeeded) null else error
+                    entry.lastTransitionMonotonicMs = nowMs
+                    releaseAndPromoteLocked(taskId, nowMs)
+                    AppResult.Success(entry.toRecord())
+                }
+            }
+        }
+    }
+
     override fun <T : Any> deliverContextResult(
         taskId: TaskId,
         update: ContextUpdate<T>,
@@ -254,9 +276,6 @@ class DefaultTaskCoordinator(
         }
     }
 
-    private fun <T> missingTaskFailure(taskId: TaskId, nowMs: Long): AppResult<T> =
-        AppResult.Failure(taskDomainError("UNKNOWN_TASK", ErrorCategory.INPUT_ERROR, taskId, nowMs))
-
     companion object {
         private val FINAL_TASK_STATES = setOf(
             TaskState.COMPLETED,
@@ -270,3 +289,6 @@ class DefaultTaskCoordinator(
         )
     }
 }
+
+private fun <T> missingTaskFailure(taskId: TaskId, nowMs: Long): AppResult<T> =
+    AppResult.Failure(taskDomainError("UNKNOWN_TASK", ErrorCategory.INPUT_ERROR, taskId, nowMs))

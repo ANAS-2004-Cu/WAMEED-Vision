@@ -6,8 +6,8 @@ plugins {
 }
 
 val offlineModelUrl =
-    "https://storage.googleapis.com/mediapipe-models/object_detector/efficientdet_lite0/int8/1/efficientdet_lite0.tflite"
-val offlineModelExpectedSha256 = "0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb"
+    "https://storage.googleapis.com/download.tensorflow.org/models/tflite/task_library/object_detection/android/lite-model_efficientdet_lite0_detection_metadata_1.tflite"
+val offlineModelExpectedSha256 = "2e04c53bfeac0ac2a30c057c7e2a777594ce39baaac35a92f74fb1e8c4fc4e0b"
 val modelCacheFile = rootProject.layout.projectDirectory.file(".gradle/wameed-models/efficientdet_lite0.tflite").asFile
 val modelAssetFile = layout.projectDirectory.file("src/main/assets/models/efficientdet_lite0.tflite").asFile
 val gradleIsOffline = gradle.startParameter.isOffline

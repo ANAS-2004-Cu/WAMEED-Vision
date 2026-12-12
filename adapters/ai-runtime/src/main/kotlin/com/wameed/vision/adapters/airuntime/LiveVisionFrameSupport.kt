@@ -43,7 +43,7 @@ class YuvFramePixels(
 }
 
 /**
- * COCO label catalog & YUV preprocessing utilities for on-device object detection and offline OCR.
+ * COCO label catalog & YUV preprocessing utilities for on-device object detection and offline OCR/Face.
  */
 object CocoLabelsCatalog {
 
@@ -57,6 +57,7 @@ object CocoLabelsCatalog {
     private const val COEFF_D_B = 516
     private const val YUV_ROUNDING = 128
     private const val MAX_CHANNEL = 255
+    private const val MAX_CHANNEL_F = 255f
     private const val BYTE_MASK = 0xFF
     private const val RIGHT_ANGLE = 90
     private const val HALF_TURN = 180
@@ -87,7 +88,8 @@ object CocoLabelsCatalog {
                 var entry = zip.nextEntry
                 var result: List<String>? = null
                 while (entry != null && result == null) {
-                    if (entry.name.endsWith("labels.txt")) {
+                    val lowerName = entry.name.lowercase()
+                    if (lowerName.endsWith("labels.txt") || lowerName.endsWith("labelmap.txt")) {
                         result = zip.readBytes()
                             .toString(Charsets.UTF_8)
                             .lineSequence()
@@ -123,6 +125,15 @@ object CocoLabelsCatalog {
         targetSize: Int,
         outBuffer: ByteBuffer,
     ) {
+        fillUprightRgbBuffer(frame, targetSize, outBuffer, writeAsFloat32 = false)
+    }
+
+    fun fillUprightRgbBuffer(
+        frame: YuvFramePixels,
+        targetSize: Int,
+        outBuffer: ByteBuffer,
+        writeAsFloat32: Boolean,
+    ) {
         outBuffer.clear()
         val normRot = ((frame.rotationDegrees % FULL_CIRCLE) + FULL_CIRCLE) % FULL_CIRCLE
         val rotW = if (normRot == RIGHT_ANGLE || normRot == THREE_QUARTER_TURN) frame.height else frame.width
@@ -133,7 +144,7 @@ object CocoLabelsCatalog {
             for (dx in 0 until targetSize) {
                 val rx = ((dx + 0.5f) * rotW / targetSize).toInt().coerceIn(0, rotW - 1)
                 val (sx, sy) = mapRotatedToSource(rx, ry, normRot, frame.width, frame.height)
-                writeRgbPixel(frame, sx, sy, outBuffer)
+                writeRgbPixel(frame, sx, sy, outBuffer, writeAsFloat32)
             }
         }
         outBuffer.rewind()
@@ -150,11 +161,13 @@ object CocoLabelsCatalog {
         var outIdx = ySize
         val halfH = frame.height / 2
         val halfW = frame.width / 2
+        val uLen = frame.uBytes.size
+        val vLen = frame.vBytes.size
         for (row in 0 until halfH) {
             for (col in 0 until halfW) {
                 val uvOffset = row * frame.uvRowStride + col * frame.uvPixelStride
-                val vByte = frame.vBytes.getOrElse(uvOffset) { 0 }
-                val uByte = frame.uBytes.getOrElse(uvOffset) { 0 }
+                val vByte = if (uvOffset in 0 until vLen) frame.vBytes[uvOffset] else 0
+                val uByte = if (uvOffset in 0 until uLen) frame.uBytes[uvOffset] else 0
                 if (outIdx + 1 < nv21.size) {
                     nv21[outIdx++] = vByte
                     nv21[outIdx++] = uByte
@@ -177,24 +190,38 @@ object CocoLabelsCatalog {
         else -> rx.coerceIn(0, srcW - 1) to ry.coerceIn(0, srcH - 1)
     }
 
-    private fun writeRgbPixel(frame: YuvFramePixels, sx: Int, sy: Int, out: ByteBuffer) {
-        val yIdx = (sy * frame.yRowStride + sx).coerceIn(0, (frame.yBytes.size - 1).coerceAtLeast(0))
-        val uvIdx = ((sy / 2) * frame.uvRowStride + (sx / 2) * frame.uvPixelStride)
-            .coerceIn(0, (frame.uBytes.size - 1).coerceAtLeast(0))
+    private fun writeRgbPixel(
+        frame: YuvFramePixels,
+        sx: Int,
+        sy: Int,
+        out: ByteBuffer,
+        writeAsFloat32: Boolean,
+    ) {
+        val yIdx = sy * frame.yRowStride + sx
+        val uvIdx = (sy / 2) * frame.uvRowStride + (sx / 2) * frame.uvPixelStride
 
-        val y = (frame.yBytes.getOrElse(yIdx) { 0 }.toInt() and BYTE_MASK) - YUV_Y_OFFSET
-        val u = (frame.uBytes.getOrElse(uvIdx) { YUV_UV_OFFSET.toByte() }.toInt() and BYTE_MASK) - YUV_UV_OFFSET
-        val v = (frame.vBytes.getOrElse(uvIdx) { YUV_UV_OFFSET.toByte() }.toInt() and BYTE_MASK) - YUV_UV_OFFSET
-        val yNonNeg = y.coerceAtLeast(0)
+        val yRaw = if (yIdx in frame.yBytes.indices) frame.yBytes[yIdx].toInt() and BYTE_MASK else 0
+        val uRaw = if (uvIdx in frame.uBytes.indices) frame.uBytes[uvIdx].toInt() and BYTE_MASK else YUV_UV_OFFSET
+        val vRaw = if (uvIdx in frame.vBytes.indices) frame.vBytes[uvIdx].toInt() and BYTE_MASK else YUV_UV_OFFSET
+
+        val yNonNeg = (yRaw - YUV_Y_OFFSET).coerceAtLeast(0)
+        val u = uRaw - YUV_UV_OFFSET
+        val v = vRaw - YUV_UV_OFFSET
 
         val r = ((COEFF_C * yNonNeg + COEFF_E_R * v + YUV_ROUNDING) shr BITS_PER_CHANNEL).coerceIn(0, MAX_CHANNEL)
         val g = ((COEFF_C * yNonNeg - COEFF_D_G * u - COEFF_E_G * v + YUV_ROUNDING) shr BITS_PER_CHANNEL)
             .coerceIn(0, MAX_CHANNEL)
         val b = ((COEFF_C * yNonNeg + COEFF_D_B * u + YUV_ROUNDING) shr BITS_PER_CHANNEL).coerceIn(0, MAX_CHANNEL)
 
-        out.put(r.toByte())
-        out.put(g.toByte())
-        out.put(b.toByte())
+        if (writeAsFloat32) {
+            out.putFloat(r / MAX_CHANNEL_F)
+            out.putFloat(g / MAX_CHANNEL_F)
+            out.putFloat(b / MAX_CHANNEL_F)
+        } else {
+            out.put(r.toByte())
+            out.put(g.toByte())
+            out.put(b.toByte())
+        }
     }
 }
 

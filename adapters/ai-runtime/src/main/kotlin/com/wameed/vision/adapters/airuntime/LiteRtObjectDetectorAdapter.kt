@@ -16,6 +16,7 @@ import com.wameed.vision.core.contracts.runtime.RuntimeInferenceInput
 import com.wameed.vision.core.contracts.runtime.RuntimeInferenceOutput
 import com.wameed.vision.core.contracts.runtime.ServiceCapabilityType
 import com.wameed.vision.core.contracts.runtime.ServiceRuntimeAdapter
+import org.tensorflow.lite.DataType
 import org.tensorflow.lite.Interpreter
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
@@ -36,7 +37,7 @@ data class LiteRtDetectorConfig(
         const val DEFAULT_ASSET_PATH = "models/efficientdet_lite0.tflite"
         const val DEFAULT_INPUT_SIZE = 320
         const val DEFAULT_MAX_DETECTIONS = 25
-        const val DEFAULT_SCORE_THRESHOLD = 0.42f
+        const val DEFAULT_SCORE_THRESHOLD = 0.35f
     }
 }
 
@@ -49,16 +50,30 @@ internal fun interface LiteRtInterpreterFactory {
 }
 
 internal interface LiteRtInterpreterHandle {
+    fun allocateTensors() = Unit
+    fun inputTensorDataType(): DataType = DataType.UINT8
+    fun inputTensorShape(): IntArray = intArrayOf(1, DEFAULT_INPUT_FALLBACK, DEFAULT_INPUT_FALLBACK, RGB_CH)
     fun outputTensorCount(): Int
     fun outputTensorShape(index: Int): IntArray
     fun outputTensorName(index: Int): String
     fun runInference(input: ByteBuffer, outputs: MutableMap<Int, Any>)
     fun close()
+
+    private companion object {
+        const val DEFAULT_INPUT_FALLBACK = 320
+        const val RGB_CH = 3
+    }
 }
 
 internal class RealLiteRtInterpreterHandle(
     private val interpreter: Interpreter,
 ) : LiteRtInterpreterHandle {
+    override fun allocateTensors() {
+        interpreter.allocateTensors()
+    }
+
+    override fun inputTensorDataType(): DataType = interpreter.getInputTensor(0).dataType()
+    override fun inputTensorShape(): IntArray = interpreter.getInputTensor(0).shape()
     override fun outputTensorCount(): Int = interpreter.outputTensorCount
     override fun outputTensorShape(index: Int): IntArray = interpreter.getOutputTensor(index).shape()
     override fun outputTensorName(index: Int): String = interpreter.getOutputTensor(index).name()
@@ -74,9 +89,9 @@ internal class RealLiteRtInterpreterHandle(
 /**
  * On-device LiteRT CPU (`XNNPACK`) object detection adapter (`ADR-005`, `ADR-006`).
  *
- * Isolates all native LiteRT `Interpreter` handles internally, enforces SHA-256 checksum
- * verification before allocation (`P3-OD-13`), and projects real bounding-box detections into
- * engine-agnostic [RuntimeInferenceOutput] scores.
+ * Dynamically inspects input `DataType` (`UINT8` vs `FLOAT32`) and output tensor shapes after
+ * `allocateTensors()`, verifies SHA-256 checksums before native allocation (`P3-OD-13`), and
+ * emits normalized COCO bounding boxes with runtime diagnostics.
  */
 class LiteRtObjectDetectorAdapter internal constructor(
     private val clock: Clock,
@@ -107,6 +122,8 @@ class LiteRtObjectDetectorAdapter internal constructor(
         val interpreter: LiteRtInterpreterHandle,
         val labels: List<String>,
         val inputBuffer: ByteBuffer,
+        val inputSizePx: Int,
+        val isFloatInput: Boolean,
     )
 
     override val engineType: RuntimeEngineType = RuntimeEngineType.LITERT
@@ -175,6 +192,13 @@ class LiteRtObjectDetectorAdapter internal constructor(
         return when (val interpResult = interpreterFactory.create(modelBuffer, threadBudget)) {
             is AppResult.Failure -> interpResult
             is AppResult.Success -> {
+                val interpreter = interpResult.value
+                runCatching { interpreter.allocateTensors() }
+                val inShape = interpreter.inputTensorShape()
+                val resolvedSize = inShape.getOrNull(1)?.takeIf { it > 0 } ?: config.inputSize
+                val isFloatInput = interpreter.inputTensorDataType() == DataType.FLOAT32
+                val channelMultiplier = if (isFloatInput) FLOAT_BYTES else 1
+                val inputSizeBytes = resolvedSize * resolvedSize * RGB_CHANNELS * channelMultiplier
                 val handle = ModelSessionHandle(
                     sessionToken = idGenerator.nextOperationId(),
                     modelId = manifest.modelId,
@@ -184,12 +208,13 @@ class LiteRtObjectDetectorAdapter internal constructor(
                     estimatedRamMb = manifest.estimatedPeakRamMb,
                     isClosed = false,
                 )
-                val inputSizeBytes = config.inputSize * config.inputSize * RGB_CHANNELS
                 sessions[handle.sessionToken.value] = LoadedSession(
                     handle = handle,
-                    interpreter = interpResult.value,
+                    interpreter = interpreter,
                     labels = CocoLabelsCatalog.extractLabelsFromTfliteZip(modelBytes),
                     inputBuffer = ByteBuffer.allocateDirect(inputSizeBytes).order(ByteOrder.nativeOrder()),
+                    inputSizePx = resolvedSize,
+                    isFloatInput = isFloatInput,
                 )
                 AppResult.Success(handle)
             }
@@ -240,10 +265,15 @@ class LiteRtObjectDetectorAdapter internal constructor(
         frame: YuvFramePixels,
         input: RuntimeInferenceInput,
     ): RuntimeInferenceOutput {
-        CocoLabelsCatalog.fillUprightRgbUint8Buffer(frame, config.inputSize, loaded.inputBuffer)
+        CocoLabelsCatalog.fillUprightRgbBuffer(
+            frame = frame,
+            targetSize = loaded.inputSizePx,
+            outBuffer = loaded.inputBuffer,
+            writeAsFloat32 = loaded.isFloatInput,
+        )
         val bindings = allocateOutputBindings(loaded.interpreter)
         loaded.interpreter.runInference(loaded.inputBuffer, bindings.outputMap)
-        val rawScores = decodeOutputsToScores(bindings, loaded.labels)
+        val rawScores = decodeOutputsToScores(bindings, loaded.labels, loaded.inputSizePx, loaded.isFloatInput)
         return RuntimeInferenceOutput(
             operationId = input.operationId,
             modelId = loaded.handle.modelId,
@@ -270,20 +300,19 @@ class LiteRtObjectDetectorAdapter internal constructor(
 
         for (i in 0 until interpreter.outputTensorCount()) {
             val shape = interpreter.outputTensorShape(i)
-            val name = interpreter.outputTensorName(i).lowercase()
-            when {
-                shape.size == BOX_TENSOR_RANK && shape.last() == BOX_COORDS -> {
-                    val slots = shape[1].coerceAtLeast(1)
-                    locations = Array(1) { Array(slots) { FloatArray(BOX_COORDS) } }
+            val rawName = interpreter.outputTensorName(i).lowercase()
+            val slotCount = shape.getOrNull(1)?.coerceAtLeast(1) ?: maxDet
+            when (classifyTensorRole(i, shape)) {
+                OutputRole.LOCATIONS -> {
+                    locations = Array(1) { Array(slotCount) { FloatArray(BOX_COORDS) } }
                     outputMap[i] = locations
                 }
-                shape.size == VECTOR_TENSOR_RANK -> {
-                    val slots = shape[1].coerceAtLeast(1)
-                    val arr = Array(1) { FloatArray(slots) }
-                    twoDs.add(name to arr)
+                OutputRole.VECTOR -> {
+                    val arr = Array(1) { FloatArray(slotCount) }
+                    twoDs.add(resolveVectorTag(i, shape, rawName) to arr)
                     outputMap[i] = arr
                 }
-                else -> {
+                OutputRole.COUNT -> {
                     countArray = FloatArray(shape.lastOrNull()?.coerceAtLeast(1) ?: 1)
                     outputMap[i] = countArray
                 }
@@ -292,14 +321,32 @@ class LiteRtObjectDetectorAdapter internal constructor(
         return OutputBindings(outputMap, locations, twoDs, countArray)
     }
 
+    private enum class OutputRole { LOCATIONS, VECTOR, COUNT }
+
+    private fun classifyTensorRole(index: Int, shape: IntArray): OutputRole = when {
+        shape.size == BOX_TENSOR_RANK && shape.last() == BOX_COORDS -> OutputRole.LOCATIONS
+        shape.size == VECTOR_TENSOR_RANK -> OutputRole.VECTOR
+        shape.isEmpty() && index == 0 -> OutputRole.LOCATIONS
+        shape.isEmpty() && (index == 1 || index == 2) -> OutputRole.VECTOR
+        else -> OutputRole.COUNT
+    }
+
+    private fun resolveVectorTag(index: Int, shape: IntArray, rawName: String): String = when {
+        rawName.isNotBlank() -> rawName
+        shape.isEmpty() && index == 1 -> "category"
+        else -> "score"
+    }
+
     private fun decodeOutputsToScores(
         bindings: OutputBindings,
         labels: List<String>,
+        inputSizePx: Int,
+        isFloatInput: Boolean,
     ): Map<String, Double> {
         val (scoresArr, classesArr) = resolveScoresAndClasses(bindings.twoDArrays)
-        val reportedCount = bindings.countArray.firstOrNull()?.toInt()?.coerceIn(0, config.maxDetections)
-            ?: scoresArr.size
-        val limit = minOf(reportedCount, scoresArr.size, bindings.locations[0].size)
+        val rawReported = bindings.countArray.firstOrNull()?.toInt() ?: scoresArr.size
+        val limit = minOf(rawReported.coerceIn(0, config.maxDetections), scoresArr.size, bindings.locations[0].size)
+        val maxScoreSeen = scoresArr.take(limit).maxOrNull()?.toDouble() ?: 0.0
 
         val map = LinkedHashMap<String, Double>()
         var emitted = 0
@@ -308,7 +355,7 @@ class LiteRtObjectDetectorAdapter internal constructor(
             if (score < config.scoreThreshold) continue
             val rawBox = bindings.locations[0][i]
             val scale = if (rawBox.maxOrNull()?.let { it > NORMALIZED_COEFF_EPSILON } == true) {
-                config.inputSize.toFloat()
+                inputSizePx.toFloat()
             } else {
                 1f
             }
@@ -330,6 +377,9 @@ class LiteRtObjectDetectorAdapter internal constructor(
             emitted++
         }
         map["detection_count"] = emitted.toDouble()
+        map["diag_max_score"] = maxScoreSeen
+        map["diag_raw_count"] = rawReported.toDouble()
+        map["diag_input_uint8"] = if (isFloatInput) 0.0 else 1.0
         return map
     }
 
@@ -348,12 +398,14 @@ class LiteRtObjectDetectorAdapter internal constructor(
             "class" in first.first || "categor" in first.first -> second.second[0] to first.second[0]
             "class" in second.first || "categor" in second.first -> first.second[0] to second.second[0]
             second.second[0].any { it > 1.0f } -> first.second[0] to second.second[0]
+            first.second[0].any { it > 1.0f } -> second.second[0] to first.second[0]
             else -> second.second[0] to first.second[0]
         }
     }
 
     companion object {
         private const val RGB_CHANNELS = 3
+        private const val FLOAT_BYTES = 4
         private const val BOX_TENSOR_RANK = 3
         private const val VECTOR_TENSOR_RANK = 2
         private const val BOX_COORDS = 4

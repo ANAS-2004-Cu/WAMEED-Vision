@@ -1,10 +1,12 @@
 package com.wameed.vision
 
 import android.Manifest
+import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.View
 import android.widget.Button
+import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
@@ -108,6 +110,7 @@ class MainActivity : ComponentActivity() {
         findViewById<Button>(R.id.startAwarenessButton).setOnClickListener { startAwarenessSession() }
         findViewById<Button>(R.id.stopAwarenessButton).setOnClickListener { stopAwarenessSession() }
         findViewById<Button>(R.id.pushToTalkButton).setOnClickListener { handlePushToTalk() }
+        findViewById<Button>(R.id.registerPersonButton).setOnClickListener { handleRegisterPerson() }
         findViewById<Button>(R.id.readTextOcrButton).setOnClickListener {
             appShell.liveBridge.triggerOnDemandOcr { summary ->
                 runOnUiThread { statusView.text = summary }
@@ -261,6 +264,7 @@ class MainActivity : ComponentActivity() {
             appendLine("Model: ${tel.activeModelId}")
             appendLine("Engine: ${tel.activeModelEngine}")
             appendLine("SHA256 Verified: ${tel.modelChecksumVerified} (${tel.modelSha256Short})")
+            appendLine("Tensor Diag: ${tel.detectorDiagnosticNote}")
             appendLine("Safety: ${state.alertBanner.decisionState.name} ${tel.latestSafetyReasonCodes}")
             appendLine("Detections: ${tel.latestDetectionsSummary}")
             append("TTS State: ${tel.ttsAvailabilityName}")
@@ -275,7 +279,32 @@ class MainActivity : ComponentActivity() {
         consoleLogView.text = getString(R.string.main_fmt_console_log, entriesText)
     }
 
+    private fun handleRegisterPerson() {
+        if (!appShell.liveBridge.hasCandidateFace()) {
+            statusView.text = getString(R.string.main_no_face_in_frame)
+            return
+        }
+        val nameInput = EditText(this).apply {
+            hint = getString(R.string.main_consent_name_hint)
+            minHeight = MIN_TOUCH_HEIGHT_PX
+        }
+        AlertDialog.Builder(this)
+            .setTitle(R.string.main_consent_dialog_title)
+            .setMessage(R.string.main_consent_dialog_message)
+            .setView(nameInput)
+            .setPositiveButton(R.string.main_consent_confirm_button) { _, _ ->
+                when (val res = appShell.liveBridge.registerLatestDetectedFace(nameInput.text.toString())) {
+                    is AppResult.Success -> statusView.text = getString(R.string.main_fmt_person_registered, res.value)
+                    is AppResult.Failure ->
+                        statusView.text = getString(R.string.main_fmt_person_register_failed, res.error.errorCode)
+                }
+            }
+            .setNegativeButton(R.string.main_consent_cancel_button, null)
+            .show()
+    }
+
     companion object {
         private const val PTT_DURATION_MS = 1_000L
+        private const val MIN_TOUCH_HEIGHT_PX = 96
     }
 }

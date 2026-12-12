@@ -91,10 +91,11 @@ class DefaultSpatialReasoningService(
         motionSample: MotionSample?,
         evaluatedValidity: EvidenceValidity,
     ): SpatialHazardCandidate {
+        val heightRatio = obs.boundingBox.height().toDouble().coerceIn(0.0, 1.0)
         val depth = optionalSignals.depthByObservationId[obs.observationId]
             ?: DepthEstimate.Relative(
-                relativeScore = obs.boundingBox.area().toDouble().coerceIn(0.0, 1.0),
-                orderingNote = "bbox_apparent_size_ordinal_only",
+                relativeScore = heightRatio,
+                orderingNote = "تقدير هندسي تقريبي",
             )
         val direction = mapDirection(obs.categoryHint, obs.boundingBox)
         val proximity = mapProximity(obs.boundingBox, depth)
@@ -182,11 +183,15 @@ class DefaultSpatialReasoningService(
             else -> ProximityBand.FAR
         }
         is DepthEstimate.Unknown -> ProximityBand.UNKNOWN_PROXIMITY
-        is DepthEstimate.Relative, is DepthEstimate.Scaled -> when {
-            box.area() >= AREA_IMMEDIATE_THRESHOLD -> ProximityBand.IMMEDIATE_CONTACT_RISK
-            box.area() >= AREA_NEAR_THRESHOLD -> ProximityBand.NEAR
-            box.area() >= AREA_MID_THRESHOLD -> ProximityBand.MID_RANGE
-            else -> ProximityBand.FAR
+        is DepthEstimate.Relative, is DepthEstimate.Scaled -> {
+            val heightRatio = box.height()
+            when {
+                heightRatio >= HEIGHT_IMMEDIATE_THRESHOLD || box.bottom >= BOTTOM_IMMEDIATE_THRESHOLD ->
+                    ProximityBand.IMMEDIATE_CONTACT_RISK
+                heightRatio >= HEIGHT_NEAR_THRESHOLD -> ProximityBand.NEAR
+                heightRatio >= HEIGHT_MID_THRESHOLD -> ProximityBand.MID_RANGE
+                else -> ProximityBand.FAR
+            }
         }
     }
 
@@ -240,8 +245,9 @@ class DefaultSpatialReasoningService(
         private const val METRIC_IMMEDIATE_M = 0.8
         private const val METRIC_NEAR_M = 1.8
         private const val METRIC_MID_M = 3.5
-        private const val AREA_IMMEDIATE_THRESHOLD = 0.30f
-        private const val AREA_NEAR_THRESHOLD = 0.12f
-        private const val AREA_MID_THRESHOLD = 0.03f
+        private const val HEIGHT_IMMEDIATE_THRESHOLD = 0.65f
+        private const val BOTTOM_IMMEDIATE_THRESHOLD = 0.92f
+        private const val HEIGHT_NEAR_THRESHOLD = 0.40f
+        private const val HEIGHT_MID_THRESHOLD = 0.20f
     }
 }

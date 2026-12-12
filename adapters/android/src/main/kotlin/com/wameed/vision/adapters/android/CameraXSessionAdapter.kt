@@ -231,13 +231,8 @@ internal class DefaultCameraXAnalysisBinder(
     ): AppResult<Unit> {
         val owner = currentOwner ?: return AppResult.Success(Unit)
         val executor = analysisExecutor ?: Executors.newSingleThreadExecutor().also { analysisExecutor = it }
-        val outputFormat = if (preferredFormat == PixelFormatType.PRIVATE_HARDWARE_BUFFER &&
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
-        ) {
-            ImageAnalysis.OUTPUT_IMAGE_FORMAT_RGBA_8888
-        } else {
-            ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888
-        }
+        // Use portable 3-plane YUV_420_888 for ImageAnalysis so LiteRT & ML Kit share consistent YUV/NV21 buffers.
+        val outputFormat = ImageAnalysis.OUTPUT_IMAGE_FORMAT_YUV_420_888
 
         val providerFuture = ProcessCameraProvider.getInstance(appContext)
         providerFuture.addListener(
@@ -507,48 +502,26 @@ class CameraXSessionAdapter internal constructor(
             byteSize = estimateByteSize(imageProxy.width, imageProxy.height, format),
         )
         val extractor = onYuvFrameListener ?: config.onYuvFrameExtracted
-        val capturedPlanes = if (extractor != null && format == PixelFormatType.YUV_420_888 &&
-            imageProxy.planes.size >= YUV_PLANE_COUNT
-        ) {
-            Triple(
-                copyPlaneBytes(imageProxy.planes[0].buffer),
-                copyPlaneBytes(imageProxy.planes[1].buffer),
-                copyPlaneBytes(imageProxy.planes[2].buffer),
-            ) to Triple(
-                imageProxy.planes[0].rowStride,
-                imageProxy.planes[1].rowStride,
-                imageProxy.planes[1].pixelStride,
-            )
-        } else {
-            null
-        }
+        val capturedPlanes = extractYuvSnapshotOrNull(imageProxy, format, extractor != null)
         val res = ingestFrameWithHook(
             frame = frameSpec,
             onBeforePublish = { bufferId ->
                 if (extractor != null && capturedPlanes != null) {
-                    val (planes, strides) = capturedPlanes
-                    extractor(
-                        ExtractedYuvPlaneData(
-                            bufferId = bufferId,
-                            geometry = ExtractedYuvGeometry(
-                                width = frameSpec.width,
-                                height = frameSpec.height,
-                                rotationDegrees = frameSpec.rotationDegrees,
-                                yRowStride = strides.first,
-                                uvRowStride = strides.second,
-                                uvPixelStride = strides.third,
-                            ),
-                            yBytes = planes.first,
-                            uBytes = planes.second,
-                            vBytes = planes.third,
-                        ),
-                    )
+                    extractor(capturedPlanes.toPlaneData(bufferId, frameSpec))
                 }
             },
             closeAction = { imageProxy.close() },
         )
-        if (res is AppResult.Failure) {
-            return
+        if (res is AppResult.Success && extractor != null && capturedPlanes != null) {
+            val publishedId = res.value.bufferId
+            val record = bufferLeaseManager.recordOf(publishedId)
+            val isIdle = record != null && record.activeLeaseCount == 0 && record.activeNativeWorkCount == 0
+            if (isIdle) {
+                bufferLeaseManager.expire(publishedId)
+                if (bufferLeaseManager.stateOf(publishedId) == BufferLeaseState.RELEASED) {
+                    finalizeBufferClose(res.value.sessionId, publishedId)
+                }
+            }
         }
     }
 
@@ -562,6 +535,12 @@ class CameraXSessionAdapter internal constructor(
         onBeforePublish: ((BufferId) -> Unit)?,
         closeAction: () -> Unit,
     ): AppResult<CameraFrameMetadata> {
+        closeHandles.entries.removeAll { (id, handleToClose) ->
+            val st = bufferLeaseManager.stateOf(id)
+            val stale = st == null || st == BufferLeaseState.RELEASED
+            if (stale) handleToClose.closeOnce()
+            stale
+        }
         val handle = CloseOnceHandle(closeAction)
         val nowMs = clock.monotonicMillis()
         val sessionId = synchronized(lock) {
@@ -635,14 +614,59 @@ class CameraXSessionAdapter internal constructor(
     }
 
     companion object {
-        const val DEFAULT_FRAME_TTL_MS = 250L
-        private const val YUV_PLANE_COUNT = 3
+        const val DEFAULT_FRAME_TTL_MS = 1_500L
     }
 }
 
+private const val YUV_PLANE_COUNT_LIMIT = 3
 private const val YUV_BYTES_NUMERATOR = 3L
 private const val YUV_BYTES_DENOMINATOR = 2L
 private const val RGBA_BYTES_PER_PIXEL = 4L
+
+private class RawYuvPlaneTriple(
+    val y: ByteArray,
+    val u: ByteArray,
+    val v: ByteArray,
+    val yStride: Int,
+    val uvStride: Int,
+    val uvPixelStride: Int,
+) {
+    fun toPlaneData(bufferId: BufferId, frameSpec: RawFrameSpec): ExtractedYuvPlaneData = ExtractedYuvPlaneData(
+        bufferId = bufferId,
+        geometry = ExtractedYuvGeometry(
+            width = frameSpec.width,
+            height = frameSpec.height,
+            rotationDegrees = frameSpec.rotationDegrees,
+            yRowStride = yStride,
+            uvRowStride = uvStride,
+            uvPixelStride = uvPixelStride,
+        ),
+        yBytes = y,
+        uBytes = u,
+        vBytes = v,
+    )
+}
+
+private fun extractYuvSnapshotOrNull(
+    imageProxy: ImageProxy,
+    format: PixelFormatType,
+    shouldExtract: Boolean,
+): RawYuvPlaneTriple? {
+    val canRead = shouldExtract && format == PixelFormatType.YUV_420_888 &&
+        imageProxy.planes.size >= YUV_PLANE_COUNT_LIMIT
+    return if (!canRead) {
+        null
+    } else {
+        RawYuvPlaneTriple(
+            y = copyPlaneBytes(imageProxy.planes[0].buffer),
+            u = copyPlaneBytes(imageProxy.planes[1].buffer),
+            v = copyPlaneBytes(imageProxy.planes[2].buffer),
+            yStride = imageProxy.planes[0].rowStride,
+            uvStride = imageProxy.planes[1].rowStride,
+            uvPixelStride = imageProxy.planes[1].pixelStride,
+        )
+    }
+}
 
 private fun estimateByteSize(width: Int, height: Int, format: PixelFormatType): Long = when (format) {
     PixelFormatType.YUV_420_888 -> (width.toLong() * height.toLong() * YUV_BYTES_NUMERATOR) / YUV_BYTES_DENOMINATOR

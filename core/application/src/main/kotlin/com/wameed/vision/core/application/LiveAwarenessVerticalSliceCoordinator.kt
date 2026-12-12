@@ -78,6 +78,16 @@ class LiveAwarenessVerticalSliceCoordinator(
         }
         val stageResult = stageRunner.run(command, correlationId)
         val currentState = taskCoordinator.stateOf(taskId)
+        if (currentState != TaskState.TIMED_OUT &&
+            currentState != TaskState.CANCELLATION_REQUESTED &&
+            currentState != TaskState.CANCELLED
+        ) {
+            taskCoordinator.completeTask(
+                taskId = taskId,
+                succeeded = stageResult is AppResult.Success,
+                error = (stageResult as? AppResult.Failure)?.error,
+            )
+        }
         return when {
             currentState == TaskState.TIMED_OUT -> OperationOutcome.timedOut()
             currentState == TaskState.CANCELLATION_REQUESTED || currentState == TaskState.CANCELLED ->

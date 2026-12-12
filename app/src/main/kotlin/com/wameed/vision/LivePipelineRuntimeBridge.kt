@@ -1,6 +1,5 @@
 package com.wameed.vision
 
-import com.wameed.vision.adapters.airuntime.CocoLabelsCatalog
 import com.wameed.vision.adapters.airuntime.LiteRtObjectDetectorAdapter
 import com.wameed.vision.adapters.airuntime.MlKitOfflineOcrAdapter
 import com.wameed.vision.adapters.airuntime.YuvFrameGeometry
@@ -16,12 +15,7 @@ import com.wameed.vision.core.common.IdGenerator
 import com.wameed.vision.core.common.PriorityClass
 import com.wameed.vision.core.common.SafetyDecisionState
 import com.wameed.vision.core.contracts.CoordinateFrame
-import com.wameed.vision.core.contracts.ConfidenceEvidenceType
-import com.wameed.vision.core.contracts.DomainConfidence
-import com.wameed.vision.core.contracts.perception.DetectedObjectObservation
-import com.wameed.vision.core.contracts.perception.DetectionFrameRequest
 import com.wameed.vision.core.contracts.perception.HazardCategoryHint
-import com.wameed.vision.core.contracts.perception.NormalizedBoundingBox
 import com.wameed.vision.core.contracts.perception.OcrReadRequest
 import com.wameed.vision.core.contracts.perception.PerceptionBatchResult
 import com.wameed.vision.core.contracts.platform.CameraFrameMetadata
@@ -38,7 +32,6 @@ import com.wameed.vision.core.contracts.runtime.RuntimeInferenceOutput
 import com.wameed.vision.core.contracts.runtime.ServiceCapabilityType
 import com.wameed.vision.core.contracts.runtime.ServiceRuntimeAdapter
 import com.wameed.vision.core.contracts.spatial.ProximityBand
-import com.wameed.vision.core.contracts.spatial.RelativeDirection
 import com.wameed.vision.core.contracts.spatial.SpatialFrameAssessment
 import com.wameed.vision.core.contracts.speech.SpeechDirective
 import com.wameed.vision.core.contracts.speech.SpeechPolicyPort
@@ -48,7 +41,6 @@ import com.wameed.vision.core.contracts.voice.TtsEnginePort
 import com.wameed.vision.core.coordination.ContextStore
 import com.wameed.vision.core.domain.SafetyDecisionRecord
 import com.wameed.vision.features.perception.DefaultObjectDetectionService
-import com.wameed.vision.features.perception.DetectionOutputDecoder
 import com.wameed.vision.features.perception.LivePerceptionPipeline
 import com.wameed.vision.features.perception.PerceptionStageServices
 import com.wameed.vision.features.perception.TemporalObjectTracker
@@ -59,60 +51,10 @@ import com.wameed.vision.presentation.ExecutionActivityConsoleEntry
 import com.wameed.vision.presentation.ExecutionSystemActivityConsole
 import com.wameed.vision.presentation.SystemConsoleTelemetry
 import com.wameed.vision.presentation.WameedAccessibilityStateHolder
+import java.util.Locale
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
-
-/**
- * Decodes `det_<i>_coco_id` scores emitted by [LiteRtObjectDetectorAdapter] into human-readable
- * COCO labels while preserving backward-compatible fallback for synthetic reference scores.
- */
-class CocoAwareDetectionOutputDecoder : DetectionOutputDecoder {
-    override fun decode(
-        request: DetectionFrameRequest,
-        output: RuntimeInferenceOutput,
-    ): List<DetectedObjectObservation> {
-        val count = (output.scores["detection_count"] ?: 0.0).toInt().coerceAtLeast(0)
-        if (count == 0) return emptyList()
-        return (0 until count).map { idx ->
-            val categoryOrdinal = (output.scores["det_${idx}_category"] ?: 0.0).toInt()
-                .coerceIn(0, HazardCategoryHint.entries.lastIndex)
-            val category = HazardCategoryHint.entries[categoryOrdinal]
-            val cocoId = output.scores["det_${idx}_coco_id"]?.toInt()
-            val label = if (cocoId != null) {
-                CocoLabelsCatalog.resolveLabel(cocoId)
-            } else {
-                category.name.lowercase()
-            }
-            val confidence = (output.scores["det_${idx}_confidence"] ?: DEFAULT_CONFIDENCE).coerceIn(0.0, 1.0)
-            val left = (output.scores["det_${idx}_left"] ?: DEFAULT_LEFT).toFloat().coerceIn(0f, 1f)
-            val top = (output.scores["det_${idx}_top"] ?: DEFAULT_TOP).toFloat().coerceIn(0f, 1f)
-            val right = (output.scores["det_${idx}_right"] ?: DEFAULT_RIGHT).toFloat().coerceIn(left, 1f)
-            val bottom = (output.scores["det_${idx}_bottom"] ?: DEFAULT_BOTTOM).toFloat().coerceIn(top, 1f)
-            DetectedObjectObservation(
-                observationId = "obs-${request.sourceSequence}-$idx",
-                label = label,
-                categoryHint = category,
-                confidence = DomainConfidence(
-                    evidenceType = ConfidenceEvidenceType.OBJECT_DETECTION,
-                    score = confidence,
-                    calibrated = !output.isDegradedFallback,
-                    basisNote = output.executedEngine.name,
-                ),
-                boundingBox = NormalizedBoundingBox(left, top, right, bottom, CoordinateFrame.IMAGE_FRAME),
-                captureTimeMonotonicMs = request.captureTimeMonotonicMs,
-                sourceSequence = request.sourceSequence,
-            )
-        }
-    }
-
-    companion object {
-        private const val DEFAULT_CONFIDENCE = 0.5
-        private const val DEFAULT_LEFT = 0.35
-        private const val DEFAULT_TOP = 0.35
-        private const val DEFAULT_RIGHT = 0.65
-        private const val DEFAULT_BOTTOM = 0.75
-    }
-}
 
 internal data class RuntimeBridgeDeps(
     val clock: Clock,
@@ -124,6 +66,7 @@ internal data class RuntimeBridgeDeps(
     val liteRtDetector: LiteRtObjectDetectorAdapter,
     val cpuFallbackAdapter: ServiceRuntimeAdapter,
     val ocrAdapter: MlKitOfflineOcrAdapter,
+    val faceHelper: LiveConsentedFaceHelper,
     val ttsEngine: TtsEnginePort,
     val executionConsole: ExecutionSystemActivityConsole,
     val accessibilityStateHolder: WameedAccessibilityStateHolder,
@@ -131,7 +74,7 @@ internal data class RuntimeBridgeDeps(
 
 /**
  * Coordinates lazy LiteRT model admission (`P3-OD-13`), real-time camera frame execution,
- * box/console UI projection, and throttled spoken safety delivery inside `:app`.
+ * geometric non-metric depth projection, consented face recognition, and spoken alerts (`WP-12`).
  */
 internal class LivePipelineRuntimeBridge(
     private val deps: RuntimeBridgeDeps,
@@ -142,9 +85,12 @@ internal class LivePipelineRuntimeBridge(
     private val modelChecksumVerified = AtomicBoolean(false)
     private val activeEngineName = AtomicReference(RuntimeEngineType.CPU_REFERENCE.name)
     private val latestSpatialRef = AtomicReference<SpatialFrameAssessment?>(null)
+    private val detectorDiagNoteRef = AtomicReference("Standby")
     private val processingBusy = AtomicBoolean(false)
-    private val lastSafetySpokenMsRef = java.util.concurrent.atomic.AtomicLong(0L)
+    private val lastSafetySpokenMsRef = AtomicLong(0L)
     private val lastSafetyKeyRef = AtomicReference<String?>(null)
+    private val lastFaceSpokenMsRef = AtomicLong(0L)
+    private val lastFaceNameRef = AtomicReference<String?>(null)
 
     fun onYuvFrameExtracted(planes: ExtractedYuvPlaneData) {
         deps.liteRtDetector.stageYuvFrame(
@@ -169,14 +115,23 @@ internal class LivePipelineRuntimeBridge(
         ensureLazySessionInitialized()
         val liteSession = liteRtSessionRef.get()
         val liteResult = liteSession?.let { deps.liteRtDetector.execute(it, input) }
-        return if (liteResult is AppResult.Success) {
+        val resolved = if (liteResult is AppResult.Success) {
+            val s = liteResult.value.scores
+            val isUint8 = (s["diag_input_uint8"] ?: 1.0) >= 1.0
+            val maxSc = s["diag_max_score"] ?: 0.0
+            val detCnt = (s["detection_count"] ?: 0.0).toInt()
+            val dtype = if (isUint8) "UINT8" else "FLOAT32"
+            detectorDiagNoteRef.set(String.format(Locale.US, "%s | maxScore=%.2f | det=%d", dtype, maxSc, detCnt))
             liteResult
         } else {
+            val errCode = (liteResult as? AppResult.Failure)?.error?.errorCode ?: "CPU_FALLBACK"
+            detectorDiagNoteRef.set("Fallback: $errCode")
             when (val cpuSession = ensureCpuFallbackSession()) {
                 is AppResult.Success -> deps.cpuFallbackAdapter.execute(cpuSession.value, input)
                 is AppResult.Failure -> cpuSession
             }
         }
+        return resolved
     }
 
     fun buildStages(
@@ -251,12 +206,17 @@ internal class LivePipelineRuntimeBridge(
                     deadlineMonotonicMs = deadlineMs,
                 ),
             )
-            projectLiveStateToUi(metadata.sourceSequence)
+            projectLiveStateToUi(metadata.sessionId, metadata.sourceSequence)
             maybeSpeakSafetyDirective()
         } finally {
             processingBusy.set(false)
         }
     }
+
+    fun hasCandidateFace(): Boolean = deps.faceHelper.hasCandidateFace()
+
+    fun registerLatestDetectedFace(displayName: String): AppResult<String> =
+        deps.faceHelper.registerLatestFaceWithConsent(displayName)
 
     fun triggerOnDemandOcr(onCompleted: (String) -> Unit) {
         val sessionId = deps.contextStore.activeSessionId() ?: return
@@ -283,8 +243,9 @@ internal class LivePipelineRuntimeBridge(
                     occurredAtMonotonicMs = nowMs,
                 ),
             )
-            speakIfAvailable(
-                SpeechDirective(
+            speakViaTts(
+                deps = deps,
+                directive = SpeechDirective(
                     messageId = deps.idGenerator.nextOperationId(),
                     correlationId = deps.idGenerator.nextCorrelationId(),
                     priorityClass = SpeechPriorityClass.USER_COMMAND_DIALOGUE,
@@ -319,11 +280,15 @@ internal class LivePipelineRuntimeBridge(
                 latestDetectionsSummary = currentState.consoleTelemetry.latestDetectionsSummary,
                 ttsAvailabilityName = deps.ttsEngine.availabilityState.value.name,
                 lastAgentActionSummary = currentState.consoleTelemetry.lastAgentActionSummary,
+                detectorDiagnosticNote = detectorDiagNoteRef.get(),
             ),
         )
     }
 
-    private fun projectLiveStateToUi(sequence: Long) {
+    private fun projectLiveStateToUi(
+        sessionId: com.wameed.vision.core.common.SessionId,
+        sequence: Long,
+    ) {
         val batch = deps.contextStore.getContext(LivePerceptionPipeline.CONTEXT_KEY_PERCEPTION_BATCH)
             ?.value as? PerceptionBatchResult
         val spatial = latestSpatialRef.get()
@@ -331,10 +296,11 @@ internal class LivePipelineRuntimeBridge(
 
         deps.accessibilityStateHolder.projectSafetyRecord(safety)
         val candidates = spatial?.hazardCandidates.orEmpty()
-        val uiBoxes = batch?.detections.orEmpty().mapIndexed { idx, obs ->
+        val objectBoxes = batch?.detections.orEmpty().mapIndexed { idx, obs ->
             val candidate = candidates.getOrNull(idx)
-            val dir = shortDirectionLabel(candidate?.direction ?: RelativeDirection.UNKNOWN_DIRECTION)
-            val prox = shortProximityLabel(candidate?.proximityBand ?: ProximityBand.UNKNOWN_PROXIMITY)
+            val dirEnum = candidate?.direction
+                ?: com.wameed.vision.core.contracts.spatial.RelativeDirection.UNKNOWN_DIRECTION
+            val proxEnum = candidate?.proximityBand ?: ProximityBand.UNKNOWN_PROXIMITY
             DetectedBoxUiModel(
                 label = obs.label,
                 confidencePercent = roundConfidencePercent(obs.confidence.score),
@@ -342,46 +308,78 @@ internal class LivePipelineRuntimeBridge(
                 topNormalized = obs.boundingBox.top,
                 rightNormalized = obs.boundingBox.right,
                 bottomNormalized = obs.boundingBox.bottom,
-                directionLabel = dir,
-                proximityLabel = prox,
+                directionLabel = LiveDistanceAndSpeechFormatter.arabicDirection(dirEnum),
+                proximityLabel = proxEnum.name,
                 isCriticalHazard = safety.decisionState == SafetyDecisionState.HAZARD_DETECTED &&
-                    (candidate?.proximityBand == ProximityBand.IMMEDIATE_CONTACT_RISK ||
+                    (proxEnum == ProximityBand.IMMEDIATE_CONTACT_RISK ||
                         obs.categoryHint == HazardCategoryHint.PERSON ||
                         obs.categoryHint == HazardCategoryHint.MOVING_VEHICLE_OR_CART),
+                approximateDistanceLabel = LiveDistanceAndSpeechFormatter.estimateRelativeDistanceArabic(
+                    proxEnum,
+                    obs.boundingBox.height(),
+                ),
             )
         }
-        deps.accessibilityStateHolder.updateLiveDetections(uiBoxes)
+        val faceBoxes = deps.faceHelper.detectAndMatchFaces(sessionId)
+        val registered = faceBoxes.firstOrNull { it.isFaceBox && it.isRegisteredFace }
+        if (registered != null) {
+            announceFaceIfCooldownElapsed(registered)
+        }
+        deps.accessibilityStateHolder.updateLiveDetections(objectBoxes + faceBoxes)
         if (sequence == 1L || sequence % CONSOLE_SAMPLE_STRIDE == 0L) {
             refreshConsoleSnapshot()
         }
     }
 
-    private fun maybeSpeakSafetyDirective() {
-        val directive = deps.speechPolicy.activeDirective().value ?: return
+    private fun announceFaceIfCooldownElapsed(registered: DetectedBoxUiModel) {
         val nowMs = deps.clock.monotonicMillis()
-        val lastMs = lastSafetySpokenMsRef.get()
-        val sameKey = lastSafetyKeyRef.get() == directive.deduplicationKey
-        if (sameKey && nowMs - lastMs < SPEECH_COOLDOWN_MS) return
-
-        val safety = deps.contextStore.currentSafetyDecision()
-        if (safety.decisionState == SafetyDecisionState.HAZARD_DETECTED ||
-            safety.decisionState == SafetyDecisionState.POTENTIAL_HAZARD
-        ) {
-            if (speakIfAvailable(directive)) {
-                lastSafetySpokenMsRef.set(nowMs)
-                lastSafetyKeyRef.set(directive.deduplicationKey)
+        val recentlySpoken = lastFaceNameRef.get() == registered.label &&
+            nowMs - lastFaceSpokenMsRef.get() < FACE_SPEECH_COOLDOWN_MS
+        if (!recentlySpoken) {
+            val spoken = speakViaTts(
+                deps = deps,
+                directive = SpeechDirective(
+                    messageId = deps.idGenerator.nextOperationId(),
+                    correlationId = deps.idGenerator.nextCorrelationId(),
+                    priorityClass = SpeechPriorityClass.USER_COMMAND_DIALOGUE,
+                    interruptible = true,
+                    deduplicationKey = "face-${registered.label}",
+                    textPayload = "أمامك ${registered.label} ${registered.approximateDistanceLabel}",
+                    createdAtMonotonicMs = nowMs,
+                ),
+            )
+            if (spoken) {
+                lastFaceSpokenMsRef.set(nowMs)
+                lastFaceNameRef.set(registered.label)
             }
         }
     }
 
-    private fun speakIfAvailable(directive: SpeechDirective): Boolean {
-        val availability = deps.ttsEngine.availabilityState.value
-        if (availability == TtsAvailabilityState.DEGRADED_NO_EGYPTIAN_OFFLINE_VOICE ||
-            availability == TtsAvailabilityState.UNAVAILABLE
+    private fun maybeSpeakSafetyDirective() {
+        val directive = deps.speechPolicy.activeDirective().value
+        val safety = deps.contextStore.currentSafetyDecision()
+        val isHazardAlert = safety.decisionState == SafetyDecisionState.HAZARD_DETECTED ||
+            safety.decisionState == SafetyDecisionState.POTENTIAL_HAZARD
+        if (directive == null || !isHazardAlert) return
+
+        val nowMs = deps.clock.monotonicMillis()
+        val sameKey = lastSafetyKeyRef.get() == directive.deduplicationKey
+        if (sameKey && nowMs - lastSafetySpokenMsRef.get() < SPEECH_COOLDOWN_MS) return
+
+        val topCandidate = latestSpatialRef.get()?.hazardCandidates?.firstOrNull()
+        val firstLabel = deps.accessibilityStateHolder.uiState.value.detectedBoxes
+            .firstOrNull { !it.isFaceBox }?.label.orEmpty()
+        val localizedText = if (topCandidate != null &&
+            deps.ttsEngine.availabilityState.value == TtsAvailabilityState.READY_VERIFIED_OFFLINE
         ) {
-            return false
+            LiveDistanceAndSpeechFormatter.buildArabicSafetyAlert(topCandidate, firstLabel)
+        } else {
+            directive.textPayload
         }
-        return deps.ttsEngine.speak(directive) is AppResult.Success
+        if (speakViaTts(deps, directive.copy(textPayload = localizedText))) {
+            lastSafetySpokenMsRef.set(nowMs)
+            lastSafetyKeyRef.set(directive.deduplicationKey)
+        }
     }
 
     private fun ensureLazySessionInitialized() {
@@ -409,41 +407,22 @@ internal class LivePipelineRuntimeBridge(
         }
     }
 
-    private fun ensureCpuFallbackSession(): AppResult<ModelSessionHandle> {
-        cpuSessionRef.get()?.let { return AppResult.Success(it) }
-        val loaded = deps.cpuFallbackAdapter.load(
-            manifest = EFFICIENTDET_MANIFEST.copy(
-                modelId = "cpu-reference-idle",
-                preferredEngine = RuntimeEngineType.CPU_REFERENCE,
-            ),
-            priorityClass = PriorityClass.SAFETY_CRITICAL,
-            accelerator = AcceleratorType.CPU,
-            threadBudget = 1,
-        )
-        if (loaded is AppResult.Success) {
-            cpuSessionRef.set(loaded.value)
+    private fun ensureCpuFallbackSession(): AppResult<ModelSessionHandle> =
+        cpuSessionRef.get()?.let { AppResult.Success(it) } ?: run {
+            val loaded = deps.cpuFallbackAdapter.load(
+                manifest = EFFICIENTDET_MANIFEST.copy(
+                    modelId = "cpu-reference-idle",
+                    preferredEngine = RuntimeEngineType.CPU_REFERENCE,
+                ),
+                priorityClass = PriorityClass.SAFETY_CRITICAL,
+                accelerator = AcceleratorType.CPU,
+                threadBudget = 1,
+            )
+            if (loaded is AppResult.Success) {
+                cpuSessionRef.set(loaded.value)
+            }
+            loaded
         }
-        return loaded
-    }
-
-    private fun shortDirectionLabel(dir: RelativeDirection): String = when (dir) {
-        RelativeDirection.CENTER_AHEAD -> "AHEAD"
-        RelativeDirection.SLIGHT_LEFT -> "SLIGHT_L"
-        RelativeDirection.LEFT -> "LEFT"
-        RelativeDirection.SLIGHT_RIGHT -> "SLIGHT_R"
-        RelativeDirection.RIGHT -> "RIGHT"
-        RelativeDirection.OVERHEAD -> "OVERHEAD"
-        RelativeDirection.GROUND_LEVEL -> "GROUND"
-        RelativeDirection.UNKNOWN_DIRECTION -> "UNKNOWN"
-    }
-
-    private fun shortProximityLabel(prox: ProximityBand): String = when (prox) {
-        ProximityBand.IMMEDIATE_CONTACT_RISK -> "IMMEDIATE"
-        ProximityBand.NEAR -> "NEAR"
-        ProximityBand.MID_RANGE -> "MID"
-        ProximityBand.FAR -> "FAR"
-        ProximityBand.UNKNOWN_PROXIMITY -> "UNK"
-    }
 
     data class LiveVerticalStages(
         val perception: LivePerceptionPipeline,
@@ -452,10 +431,11 @@ internal class LivePipelineRuntimeBridge(
     )
 
     companion object {
-        private const val FRAME_DEADLINE_MS = 350L
+        private const val FRAME_DEADLINE_MS = 1_500L
         private const val SPEECH_COOLDOWN_MS = 2_500L
+        private const val FACE_SPEECH_COOLDOWN_MS = 5_000L
         private const val COOLDOWN_BUCKET_MS = 1_000L
-        private const val CONSOLE_SAMPLE_STRIDE = 5L
+        private const val CONSOLE_SAMPLE_STRIDE = 3L
         private const val LITERT_THREAD_BUDGET = 2
         private const val SHORT_HASH_LEN = 12
         private const val DEFAULT_FRAME_WIDTH = 640
@@ -465,11 +445,11 @@ internal class LivePipelineRuntimeBridge(
 
         val EFFICIENTDET_MANIFEST = ModelManifest(
             modelId = "perception.detector.efficientdet_lite0",
-            version = "int8-v1",
+            version = "task-metadata-v1",
             serviceType = ServiceCapabilityType.OBJECT_DETECTION,
-            sha256Checksum = "0720bf247bd76e6594ea28fa9c6f7c5242be774818997dbbeffc4da460c723bb",
+            sha256Checksum = "2e04c53bfeac0ac2a30c057c7e2a777594ce39baaac35a92f74fb1e8c4fc4e0b",
             format = "TFLITE",
-            sourceProvenance = "mediapipe/efficientdet_lite0/int8/1",
+            sourceProvenance = "tensorflow/task_library/efficientdet_lite0/metadata/1",
             licenseId = "Apache-2.0",
             commercialCleared = true,
             contractSchemaVersion = "1.0.0",
@@ -484,5 +464,16 @@ internal class LivePipelineRuntimeBridge(
             estimatedPeakRamMb = DEFAULT_EFFICIENTDET_RAM_MB,
             promotionStatus = ModelPromotionStatus.CANDIDATE,
         )
+    }
+}
+
+private fun speakViaTts(deps: RuntimeBridgeDeps, directive: SpeechDirective): Boolean {
+    val availability = deps.ttsEngine.availabilityState.value
+    return if (availability == TtsAvailabilityState.DEGRADED_NO_EGYPTIAN_OFFLINE_VOICE ||
+        availability == TtsAvailabilityState.UNAVAILABLE
+    ) {
+        false
+    } else {
+        deps.ttsEngine.speak(directive) is AppResult.Success
     }
 }

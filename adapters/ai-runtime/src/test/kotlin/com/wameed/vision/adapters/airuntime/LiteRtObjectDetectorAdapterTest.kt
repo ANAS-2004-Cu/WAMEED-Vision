@@ -18,6 +18,7 @@ import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
+import java.io.File
 import java.nio.ByteBuffer
 
 @RunWith(RobolectricTestRunner::class)
@@ -144,6 +145,57 @@ class LiteRtObjectDetectorAdapterTest {
         assertTrue(ocr.isDegradedFallback)
     }
 
+    @Test
+    fun `uint8 yuv conversion preserves non-zero pixel bytes with uvPixelStride 2 and extracts bundled labels`() {
+        val frame = YuvFramePixels(
+            bufferId = BufferId("buf-stride2"),
+            geometry = YuvFrameGeometry(
+                width = IMG_W,
+                height = IMG_H,
+                rotationDegrees = ROTATION_90,
+                yRowStride = IMG_W,
+                uvRowStride = IMG_W,
+                uvPixelStride = 2,
+            ),
+            yBytes = ByteArray(IMG_W * IMG_H) { Y_BRIGHT },
+            uBytes = ByteArray(IMG_W * (IMG_H / 2)) { UV_SAMPLE },
+            vBytes = ByteArray(IMG_W * (IMG_H / 2)) { UV_SAMPLE },
+        )
+        val outBuf = ByteBuffer.allocateDirect(TENSOR_INPUT * TENSOR_INPUT * THREE)
+        CocoLabelsCatalog.fillUprightRgbBuffer(frame, TENSOR_INPUT, outBuf, writeAsFloat32 = false)
+        var nonZero = 0
+        while (outBuf.hasRemaining()) {
+            if ((outBuf.get().toInt() and BYTE_MASK) > 0) nonZero++
+        }
+        assertEquals(TENSOR_INPUT * TENSOR_INPUT * THREE, nonZero)
+
+        val cachedModel = File(".gradle/wameed-models/efficientdet_lite0.tflite").takeIf { it.exists() }
+            ?: File("../../.gradle/wameed-models/efficientdet_lite0.tflite").takeIf { it.exists() }
+        if (cachedModel != null) {
+            val bytes = cachedModel.readBytes()
+            val labels = CocoLabelsCatalog.extractLabelsFromTfliteZip(bytes)
+            assertEquals("person", labels.first())
+            assertTrue(labels.size >= COCO_MIN_CLASSES)
+        }
+
+        val clock = FakeClock(initialMonotonicMs = T_START)
+        val faceAdapter = MlKitOfflineFaceDetectorAdapter(clock, { frame }) { f ->
+            listOf(
+                OfflineFaceObservation(
+                    leftNormalized = BOX_LEFT,
+                    topNormalized = BOX_TOP,
+                    rightNormalized = BOX_RIGHT,
+                    bottomNormalized = BOX_BOTTOM,
+                    descriptor = FloatArray(FACE_DIM) { if (it == 0) 1f else 0f },
+                    qualityScore = DET_SCORE,
+                ),
+            )
+        }
+        val faces = faceAdapter.detectFaces()
+        assertTrue(faces is AppResult.Success)
+        assertEquals(1, (faces as AppResult.Success).value.size)
+    }
+
     private fun testManifest(shaHex: String): ModelManifest = ModelManifest(
         modelId = "perception.detector.efficientdet_lite0",
         version = "int8-v1",
@@ -185,5 +237,9 @@ class LiteRtObjectDetectorAdapterTest {
         private const val DET_SCORE = 0.91f
         private const val SCORE_TOL = 0.001
         private const val EST_RAM_MB = 64
+        private const val Y_BRIGHT: Byte = -46
+        private const val BYTE_MASK = 0xFF
+        private const val COCO_MIN_CLASSES = 80
+        private const val FACE_DIM = 16
     }
 }

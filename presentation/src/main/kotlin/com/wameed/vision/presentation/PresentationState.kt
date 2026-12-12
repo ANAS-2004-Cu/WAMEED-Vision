@@ -43,6 +43,9 @@ data class DetectedBoxUiModel(
     val directionLabel: String,
     val proximityLabel: String,
     val isCriticalHazard: Boolean,
+    val approximateDistanceLabel: String = "",
+    val isFaceBox: Boolean = false,
+    val isRegisteredFace: Boolean = false,
 )
 
 /**
@@ -62,6 +65,7 @@ data class SystemConsoleTelemetry(
     val latestDetectionsSummary: String = "Awaiting frames",
     val ttsAvailabilityName: String = "DEGRADED_NO_EGYPTIAN_OFFLINE_VOICE",
     val lastAgentActionSummary: String = "Idle",
+    val detectorDiagnosticNote: String = "Standby",
 )
 
 /**
@@ -167,6 +171,7 @@ data class AccessibilityUiState(
         symbolTag = "STANDBY_UNCERTAIN",
     ),
     val detectedBoxes: List<DetectedBoxUiModel> = emptyList(),
+    val hasFaceCandidateForRegistration: Boolean = false,
     val consoleTelemetry: SystemConsoleTelemetry = SystemConsoleTelemetry(),
     val recentConsoleEntries: List<ExecutionActivityConsoleEntry> = emptyList(),
     val latestTalkBackAnnouncement: String? = null,
@@ -310,10 +315,18 @@ class WameedAccessibilityStateHolder(
         val summary = if (boxes.isEmpty()) {
             "No objects detected in current valid region"
         } else {
-            boxes.joinToString(", ") { "${it.label}(${it.confidencePercent}% ${it.directionLabel})" }
+            boxes.joinToString(", ") { box ->
+                val distSuffix = if (box.approximateDistanceLabel.isNotBlank()) {
+                    " ${box.approximateDistanceLabel}"
+                } else {
+                    ""
+                }
+                "${box.label}(${box.confidencePercent}% ${box.directionLabel}$distSuffix)"
+            }
         }
         _uiState.value = _uiState.value.copy(
             detectedBoxes = boxes,
+            hasFaceCandidateForRegistration = boxes.any { it.isFaceBox },
             consoleTelemetry = _uiState.value.consoleTelemetry.copy(latestDetectionsSummary = summary),
         )
     }

@@ -5,6 +5,7 @@ import com.wameed.vision.adapters.airuntime.AndroidDeviceResourceProfiler
 import com.wameed.vision.adapters.airuntime.CpuReferenceRuntimeAdapter
 import com.wameed.vision.adapters.airuntime.DefaultModelResidencyManager
 import com.wameed.vision.adapters.airuntime.LiteRtObjectDetectorAdapter
+import com.wameed.vision.adapters.airuntime.MlKitOfflineFaceDetectorAdapter
 import com.wameed.vision.adapters.airuntime.MlKitOfflineOcrAdapter
 import com.wameed.vision.adapters.airuntime.ResilientServiceRuntimeOrchestrator
 import com.wameed.vision.adapters.airuntime.Sha256ModelIntegrityVerifier
@@ -491,6 +492,14 @@ class WameedApplication : Application() {
         val cpuAdapter = CpuReferenceRuntimeAdapter(clock, idGenerator)
         val liteRtAdapter = LiteRtObjectDetectorAdapter(this, clock, idGenerator, verifier)
         val ocrAdapter = MlKitOfflineOcrAdapter(clock, { liteRtAdapter.latestStagedFrame() })
+        val faceDetector = MlKitOfflineFaceDetectorAdapter(clock, { liteRtAdapter.latestStagedFrame() })
+        val faceHelper = LiveConsentedFaceHelper(
+            clock = clock,
+            idGenerator = idGenerator,
+            faceAdapter = faceDetector,
+            peopleMemory = peopleMemoryService,
+            consentRegistry = consentRegistry,
+        )
 
         modelIntegrityVerifier = verifier
         modelResidencyManager = residency
@@ -517,6 +526,7 @@ class WameedApplication : Application() {
                 liteRtDetector = liteRtAdapter,
                 cpuFallbackAdapter = cpuAdapter,
                 ocrAdapter = ocrAdapter,
+                faceHelper = faceHelper,
                 ttsEngine = ttsEngine,
                 executionConsole = executionConsole,
                 accessibilityStateHolder = accessibilityStateHolder,

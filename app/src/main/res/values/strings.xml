@@ -12,6 +12,16 @@
     <string name="main_push_to_talk_description">Activate explicit offline voice command listening</string>
     <string name="main_read_ocr_button">Read Text</string>
     <string name="main_read_ocr_description">Run offline on-demand OCR text reading on the current frame</string>
+    <string name="main_register_person_button">تسجيل شخص</string>
+    <string name="main_register_person_description">Register visible face locally with explicit privacy consent</string>
+    <string name="main_consent_dialog_title">موافقة حفظ الوجه محلياً</string>
+    <string name="main_consent_dialog_message">سيتم حفظ بصمة الوجه محلياً ومشفرة على جهازك فقط (بدون إنترنت) لتعريفك بالشخص مستقبلاً، ويمكنك حذفها نهائياً في أي وقت.</string>
+    <string name="main_consent_name_hint">اكتب اسم الشخص</string>
+    <string name="main_consent_confirm_button">موافقة وتسجيل</string>
+    <string name="main_consent_cancel_button">إلغاء</string>
+    <string name="main_no_face_in_frame">وجّه الكاميرا نحو وجه الشخص أولاً لتسجيله</string>
+    <string name="main_fmt_person_registered">تم تسجيل %1$s محلياً بموافقتك</string>
+    <string name="main_fmt_person_register_failed">تعذر تسجيل الشخص (%1$s)</string>
     <string name="main_grant_permissions_button">Grant Camera &amp; Mic Permissions</string>
     <string name="main_permission_rationale">Camera and Microphone permissions are required for offline hazard awareness and Push-to-Talk voice commands.</string>
     <string name="main_tab_live_vision">Live Cam</string>

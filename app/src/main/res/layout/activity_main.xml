@@ -122,6 +122,7 @@
                 android:layout_height="match_parent" />
 
             <LinearLayout
+                style="?android:attr/buttonBarStyle"
                 android:layout_width="match_parent"
                 android:layout_height="wrap_content"
                 android:layout_gravity="bottom"
@@ -140,7 +141,21 @@
                     android:textSize="12sp" />
 
                 <Button
+                    android:id="@+id/registerPersonButton"
+                    style="?android:attr/buttonBarButtonStyle"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:layout_marginEnd="6dp"
+                    android:backgroundTint="#1E3A5F"
+                    android:contentDescription="@string/main_register_person_description"
+                    android:minHeight="48dp"
+                    android:text="@string/main_register_person_button"
+                    android:textColor="#64D2FF"
+                    android:textSize="12sp" />
+
+                <Button
                     android:id="@+id/readTextOcrButton"
+                    style="?android:attr/buttonBarButtonStyle"
                     android:layout_width="wrap_content"
                     android:layout_height="wrap_content"
                     android:backgroundTint="#22222A"
