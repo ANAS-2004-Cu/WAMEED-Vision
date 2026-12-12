@@ -11,6 +11,12 @@ import com.wameed.vision.adapters.android.AndroidClock
 import com.wameed.vision.adapters.android.AndroidSensorGateway
 import com.wameed.vision.adapters.android.AndroidSessionEpochGuard
 import com.wameed.vision.adapters.android.CameraXSessionAdapter
+import com.wameed.vision.adapters.persistence.AndroidKeystoreEnvelopeCipher
+import com.wameed.vision.adapters.persistence.AtomicEncryptedFileVault
+import com.wameed.vision.adapters.persistence.BoundedLocalVectorIndexAdapter
+import com.wameed.vision.adapters.persistence.EncryptedConsentRegistry
+import com.wameed.vision.adapters.persistence.PersistenceAdapterCollaborators
+import com.wameed.vision.adapters.persistence.TransactionalLocalPersistenceAdapter
 import com.wameed.vision.core.application.AwarenessFrameCommand
 import com.wameed.vision.core.application.LiveAwarenessVerticalSliceCoordinator
 import com.wameed.vision.core.application.VoiceInteractionOrchestrator
@@ -23,6 +29,11 @@ import com.wameed.vision.core.common.OperationOutcome
 import com.wameed.vision.core.contracts.BufferLeaseManager
 import com.wameed.vision.core.contracts.EventSchemaRegistry
 import com.wameed.vision.core.contracts.EventValidator
+import com.wameed.vision.core.contracts.persistence.ConsentRegistryPort
+import com.wameed.vision.core.contracts.persistence.CoordinatedDeletionPort
+import com.wameed.vision.core.contracts.persistence.EncryptionKeyProviderPort
+import com.wameed.vision.core.contracts.persistence.LocalMemoryPersistencePort
+import com.wameed.vision.core.contracts.persistence.LocalVectorIndexPort
 import com.wameed.vision.core.contracts.platform.AudioCaptureGateway
 import com.wameed.vision.core.contracts.platform.CameraFrameMetadata
 import com.wameed.vision.core.contracts.platform.CameraSessionGateway
@@ -109,6 +120,16 @@ class WameedApplication : Application() {
         private set
     lateinit var voiceInteractionOrchestrator: VoiceInteractionOrchestrator
         private set
+    lateinit var encryptionKeyProvider: EncryptionKeyProviderPort
+        private set
+    lateinit var consentRegistry: ConsentRegistryPort
+        private set
+    lateinit var localVectorIndex: LocalVectorIndexPort
+        private set
+    lateinit var localMemoryPersistence: LocalMemoryPersistencePort
+        private set
+    lateinit var coordinatedDeletion: CoordinatedDeletionPort
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -137,7 +158,33 @@ class WameedApplication : Application() {
         taskCoordinator = coordinator
         speechPolicy = speech
         wirePlatformGateways(epochGuard)
+        wirePersistenceFoundation()
         wireRuntimeAndSafetyPipeline()
+    }
+
+    private fun wirePersistenceFoundation() {
+        val rootPath = filesDir.absolutePath
+        val cipher = AndroidKeystoreEnvelopeCipher(this, clock)
+        val vault = AtomicEncryptedFileVault(rootPath, cipher, clock)
+        val consent = EncryptedConsentRegistry(rootPath, cipher, clock, idGenerator, eventRouter)
+        val vector = BoundedLocalVectorIndexAdapter(rootPath, cipher, clock, vault)
+        val persistence = TransactionalLocalPersistenceAdapter(
+            PersistenceAdapterCollaborators(
+                clock = clock,
+                idGenerator = idGenerator,
+                cipher = cipher,
+                consentRegistry = consent,
+                vault = vault,
+                vectorIndex = vector,
+                eventRouter = eventRouter,
+            ),
+        )
+        persistence.recoverOnStartup()
+        encryptionKeyProvider = cipher
+        consentRegistry = consent
+        localVectorIndex = vector
+        localMemoryPersistence = persistence
+        coordinatedDeletion = persistence
     }
 
     private fun wirePlatformGateways(epochGuard: AndroidSessionEpochGuard) {

@@ -51,6 +51,7 @@ class EventSchemaRegistry {
             baselineCoreSchemas(observationStatuses).forEach(::register)
             wp05FeatureSchemas(observationStatuses).forEach(::register)
             wp06VoiceSchemas().forEach(::register)
+            wp07aPersistenceSchemas().forEach(::register)
         }
 
         private fun baselineCoreSchemas(observationStatuses: Set<String>): List<EventSchemaDefinition> = listOf(
@@ -159,6 +160,27 @@ class EventSchemaRegistry {
                 eventType = "voice.tts.status.changed",
                 supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
                 allowedStatuses = setOf("SPOKEN", "INTERRUPTED", "DEGRADED_FALLBACK", "UNAVAILABLE", "FAILED"),
+                requiresValidity = false,
+            ),
+        )
+
+        private fun wp07aPersistenceSchemas(): List<EventSchemaDefinition> = listOf(
+            EventSchemaDefinition(
+                eventType = "memory.object.save.completed",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf("COMMITTED", "ROLLED_BACK", "FAILED"),
+                requiresValidity = false,
+            ),
+            EventSchemaDefinition(
+                eventType = "memory.consent.revoked",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf("REVOKED"),
+                requiresValidity = false,
+            ),
+            EventSchemaDefinition(
+                eventType = "memory.deletion.completed",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf("COMPLETED", "DELETION_INCOMPLETE", "FAILED"),
                 requiresValidity = false,
             ),
         )

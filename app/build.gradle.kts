@@ -29,10 +29,13 @@ dependencies {
     implementation(project(":features:voice"))
     implementation(project(":adapters:android"))
     implementation(project(":adapters:ai-runtime"))
+    implementation(project(":adapters:persistence"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity)
 
     testImplementation(libs.junit4)
+    testImplementation(libs.robolectric)
+    testImplementation(libs.androidx.test.core)
     testImplementation(testFixtures(project(":core:common")))
 }

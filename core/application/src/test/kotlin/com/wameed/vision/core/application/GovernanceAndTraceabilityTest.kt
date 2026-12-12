@@ -129,7 +129,7 @@ class GovernanceAndTraceabilityTest {
         val hostVerifiedPendingIds = setOf(
             "FR-001", "FR-002", "FR-003", "FR-004", "FR-005", "FR-006", "FR-007", "FR-008",
             "FR-009", "FR-010", "FR-011", "FR-034", "FR-038", "FR-039", "FR-040", "FR-041",
-            "FR-042", "FR-043", "FR-044", "FR-051", "FR-056", "FR-058",
+            "FR-042", "FR-043", "FR-044", "FR-051", "FR-053", "FR-054", "FR-055", "FR-056", "FR-058",
             "FR-059", "FR-060", "FR-061", "FR-062", "FR-064", "FR-065", "FR-067",
             "SC-01", "SC-02", "SC-03", "SC-04", "SC-10", "SC-11", "SC-12",
             "AT-01", "AT-02", "AT-07", "AT-08", "AT-09", "AT-10", "AT-11", "AT-12", "AT-13", "AT-14",
@@ -137,6 +137,7 @@ class GovernanceAndTraceabilityTest {
         )
         val hostOnlyVerifiedIds = setOf(
             "P2-INT-007", "P2-INT-008", "P2-INT-001", "P2-INT-003", "P2-INT-005", "P2-INT-011",
+            "P2-INT-010", "P2-INT-012", "P2-INT-021",
         )
         for (verifiedId in wp02CoreVerifiedIds) {
             val row = rowsById[verifiedId] ?: error("Missing $verifiedId in traceability.csv")

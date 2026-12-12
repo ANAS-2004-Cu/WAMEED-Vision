@@ -26,6 +26,7 @@ rootProject.name = "WAMEED-Vision"
 include(":app")
 include(":adapters:android")
 include(":adapters:ai-runtime")
+include(":adapters:persistence")
 include(":features:perception")
 include(":features:spatial-safety")
 include(":features:voice")
