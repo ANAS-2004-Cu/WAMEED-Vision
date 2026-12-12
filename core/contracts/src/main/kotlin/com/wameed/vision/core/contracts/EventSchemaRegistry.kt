@@ -54,6 +54,7 @@ class EventSchemaRegistry {
             wp07aPersistenceSchemas().forEach(::register)
             wp07bMemorySchemas().forEach(::register)
             wp08NavigationSchemas().forEach(::register)
+            wp09AgentSchemas().forEach(::register)
         }
 
         private fun baselineCoreSchemas(observationStatuses: Set<String>): List<EventSchemaDefinition> = listOf(
@@ -264,6 +265,27 @@ class EventSchemaRegistry {
                     "SESSION_INVALIDATED",
                     "ERROR",
                 ),
+                requiresValidity = true,
+            ),
+        )
+
+        private fun wp09AgentSchemas(): List<EventSchemaDefinition> = listOf(
+            EventSchemaDefinition(
+                eventType = "agent.task.requested",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf("REQUESTED", "REJECTED_UNTRUSTED", "ERROR"),
+                requiresValidity = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "agent.tool.invoked",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf("COMPLETED", "PARTIAL", "FAILED", "REJECTED", "TIMED_OUT", "CANCELLED"),
+                requiresValidity = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "agent.response.composed",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf("COMPLETED", "PARTIAL", "FAILED", "REJECTED", "TIMED_OUT", "CANCELLED"),
                 requiresValidity = true,
             ),
         )

@@ -11,11 +11,13 @@ Owns application-layer use-case boundary markers (`UseCaseCommand`, `UseCaseQuer
 - `src/main/kotlin/com/wameed/vision/core/application/VoiceInteractionOrchestrator.kt`
 - `src/main/kotlin/com/wameed/vision/core/application/MemoryOrchestrator.kt`
 - `src/main/kotlin/com/wameed/vision/core/application/NavigationOrchestrator.kt`
+- `src/main/kotlin/com/wameed/vision/core/application/AgentCoordinator.kt`
 - `src/test/kotlin/com/wameed/vision/core/application/ArchitectureGuardrailTest.kt`
 - `src/test/kotlin/com/wameed/vision/core/application/GovernanceAndTraceabilityTest.kt`
 - `src/test/kotlin/com/wameed/vision/core/application/LiveAwarenessVerticalSliceCoordinatorTest.kt`
 - `src/test/kotlin/com/wameed/vision/core/application/MemoryOrchestratorTest.kt`
 - `src/test/kotlin/com/wameed/vision/core/application/NavigationOrchestratorTest.kt`
+- `src/test/kotlin/com/wameed/vision/core/application/AgentCoordinatorTest.kt`
 
 ## Public API
 - `UseCaseCommand`, `UseCaseQuery`, `UseCase<I, O>`, `ApplicationOrchestrator`
@@ -23,6 +25,7 @@ Owns application-layer use-case boundary markers (`UseCaseCommand`, `UseCaseQuer
 - `VoiceTurnCommand`, `VoiceTurnOutcomeSummary`, `VoiceTurnStageRunner`, `VoiceInteractionOrchestrator`
 - `MemoryQueryDomain`, `MemorySearchCommand`, `MemorySearchSummary`, `MemoryStageRunner`, `MemoryOrchestrator`
 - `NavigationGuidanceCommand`, `NavigationGuidanceSummary`, `NavigationStageRunner`, `NavigationOrchestrator`
+- `AgentQueryCommand`, `AgentQuerySummary`, `AgentStageRunner`, `AgentCoordinator`
 
 ## Allowed & Forbidden Dependencies
 - **Allowed**: `:core:common`, `:core:domain`, `:core:coordination`, Kotlin stdlib, JUnit 5 (test only).

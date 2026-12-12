@@ -17,6 +17,9 @@ import com.wameed.vision.adapters.persistence.BoundedLocalVectorIndexAdapter
 import com.wameed.vision.adapters.persistence.EncryptedConsentRegistry
 import com.wameed.vision.adapters.persistence.PersistenceAdapterCollaborators
 import com.wameed.vision.adapters.persistence.TransactionalLocalPersistenceAdapter
+import com.wameed.vision.core.application.AgentCoordinator
+import com.wameed.vision.core.application.AgentQueryCommand
+import com.wameed.vision.core.application.AgentQuerySummary
 import com.wameed.vision.core.application.AwarenessFrameCommand
 import com.wameed.vision.core.application.LiveAwarenessVerticalSliceCoordinator
 import com.wameed.vision.core.application.MemoryOrchestrator
@@ -37,6 +40,9 @@ import com.wameed.vision.core.contracts.BufferLeaseManager
 import com.wameed.vision.core.contracts.CoordinateFrame
 import com.wameed.vision.core.contracts.EventSchemaRegistry
 import com.wameed.vision.core.contracts.EventValidator
+import com.wameed.vision.core.contracts.agent.AgentExecutionRequest
+import com.wameed.vision.core.contracts.agent.AgentOrchestrationPort
+import com.wameed.vision.core.contracts.agent.ToolInputTrustSource
 import com.wameed.vision.core.contracts.memory.ObjectMemoryPort
 import com.wameed.vision.core.contracts.memory.ObjectSearchQuery
 import com.wameed.vision.core.contracts.memory.PeopleMemoryPort
@@ -74,9 +80,18 @@ import com.wameed.vision.core.coordination.DefaultEventRouter
 import com.wameed.vision.core.coordination.DefaultResourceScheduler
 import com.wameed.vision.core.coordination.DefaultTaskCoordinator
 import com.wameed.vision.core.coordination.EventRouter
+import com.wameed.vision.core.coordination.InMemoryIdempotencyStore
 import com.wameed.vision.core.coordination.PrioritySpeechPolicyDispatcher
 import com.wameed.vision.core.coordination.ResourceScheduler
 import com.wameed.vision.core.coordination.TaskCoordinator
+import com.wameed.vision.features.agent.AgentCollaborators
+import com.wameed.vision.features.agent.AgentContextBuilder
+import com.wameed.vision.features.agent.AgentRecoveryManager
+import com.wameed.vision.features.agent.BoundedAgentToolExecutor
+import com.wameed.vision.features.agent.DefaultAgentIntentResolver
+import com.wameed.vision.features.agent.DeterministicAgentPlanner
+import com.wameed.vision.features.agent.HybridAgentOrchestrator
+import com.wameed.vision.features.agent.LeastPrivilegePermissionGate
 import com.wameed.vision.features.memory.ConsentGatedPeopleMemoryService
 import com.wameed.vision.features.memory.DefaultObjectMemoryService
 import com.wameed.vision.features.memory.DefaultPlaceMemoryService
@@ -169,6 +184,10 @@ class WameedApplication : Application() {
         private set
     lateinit var navigationOrchestrator: NavigationOrchestrator
         private set
+    lateinit var agentOrchestratorPort: AgentOrchestrationPort
+        private set
+    lateinit var agentCoordinator: AgentCoordinator
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -200,6 +219,7 @@ class WameedApplication : Application() {
         wirePersistenceFoundation()
         wireMemoryFeatures()
         wireNavigationFeature()
+        wireAgentFeature()
         wireRuntimeAndSafetyPipeline()
     }
 
@@ -275,6 +295,73 @@ class WameedApplication : Application() {
             ),
         )
         navigationOrchestrator = NavigationOrchestrator(clock, idGenerator, taskCoordinator, ::mapNavigationCommand)
+    }
+
+    private fun wireAgentFeature() {
+        val registry = AgentToolBindings.createRegistry(
+            AppToolBindingDeps(
+                clock = clock,
+                contextStore = contextStore,
+                objectMemory = objectMemoryService,
+                peopleMemory = peopleMemoryService,
+                placeMemory = placeMemoryService,
+                navigation = indoorNavigationService,
+            ),
+        )
+        val executor = BoundedAgentToolExecutor(
+            clock = clock,
+            idGenerator = idGenerator,
+            registry = registry,
+            taskCoordinator = taskCoordinator,
+            idempotencyStore = InMemoryIdempotencyStore(),
+        )
+        val orchestrator = HybridAgentOrchestrator(
+            AgentCollaborators(
+                clock = clock,
+                idGenerator = idGenerator,
+                intentResolver = DefaultAgentIntentResolver(clock),
+                contextBuilder = AgentContextBuilder(contextStore),
+                planner = DeterministicAgentPlanner(registry, resourceScheduler),
+                permissionGate = LeastPrivilegePermissionGate(clock, consentRegistry, resourceScheduler),
+                recoveryManager = AgentRecoveryManager(executor),
+                contextStore = contextStore,
+                eventRouter = eventRouter,
+            ),
+        )
+        agentOrchestratorPort = orchestrator
+        agentCoordinator = AgentCoordinator(clock, idGenerator, taskCoordinator, ::mapAgentCommand)
+    }
+
+    private suspend fun mapAgentCommand(command: AgentQueryCommand): OperationOutcome<AgentQuerySummary> {
+        val trust = if (command.isUntrustedSource) {
+            ToolInputTrustSource.UNTRUSTED_OCR_TEXT
+        } else {
+            ToolInputTrustSource.DIRECT_USER_VOICE_COMMAND
+        }
+        val outcome = agentOrchestratorPort.executeRequest(
+            AgentExecutionRequest(
+                requestId = idGenerator.nextOperationId(),
+                correlationId = idGenerator.nextCorrelationId(),
+                sessionId = command.sessionId,
+                profileId = UserProfileId(command.profileIdValue),
+                userQueryText = command.queryText,
+                trustSource = trust,
+                untrustedOcrContext = command.untrustedOcrSnippets,
+                idempotencyKey = command.idempotencyKey,
+                nowMonotonicMs = clock.monotonicMillis(),
+            ),
+        )
+        return OperationOutcome(
+            executionStatus = outcome.executionStatus,
+            value = AgentQuerySummary(
+                executionStatus = outcome.executionStatus,
+                resolvedGoals = outcome.resolvedGoals,
+                safetyState = outcome.safetyStateObserved,
+                composedResponseText = outcome.composedResponseText,
+                warnings = outcome.warnings,
+                executedToolIds = outcome.toolOutputs.map { it.toolId },
+            ),
+        )
     }
 
     private fun mapNavigationCommand(command: NavigationGuidanceCommand): OperationOutcome<NavigationGuidanceSummary> {
