@@ -24,6 +24,7 @@ dependencyResolutionManagement {
 rootProject.name = "WAMEED-Vision"
 
 include(":app")
+include(":presentation")
 include(":adapters:android")
 include(":adapters:ai-runtime")
 include(":adapters:persistence")

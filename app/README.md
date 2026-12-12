@@ -16,7 +16,7 @@ Owns Android application startup (`WameedApplication`), the minimal TalkBack-acc
 - `com.wameed.vision.MainActivity`
 
 ## Allowed & Forbidden Dependencies
-- **Allowed**: `:core:common`, `:core:contracts`, `:core:domain`, `:core:coordination`, `:core:application`, `:features:perception`, `:features:spatial-safety`, `:features:voice`, `:features:memory`, `:features:navigation`, `:features:agent`, `:adapters:android`, `:adapters:ai-runtime`, `:adapters:persistence`, `androidx.core:core-ktx`, `androidx.activity:activity`.
+- **Allowed**: `:core:common`, `:core:contracts`, `:core:domain`, `:core:coordination`, `:core:application`, `:features:perception`, `:features:spatial-safety`, `:features:voice`, `:features:memory`, `:features:navigation`, `:features:agent`, `:presentation`, `:adapters:android`, `:adapters:ai-runtime`, `:adapters:persistence`, `androidx.core:core-ktx`, `androidx.activity:activity`.
 - **Forbidden**: `android.permission.INTERNET`, network clients, direct feature business logic, or bundled `.tflite`/`.onnx`/`.bin` binaries.
 
 ## Data Flow

@@ -2,6 +2,10 @@
 <resources>
     <string name="app_name">WAMEED Vision</string>
     <string name="main_placeholder_title">WAMEED Vision</string>
-    <string name="main_placeholder_status">Foundation initialized. Core modules ready.</string>
-    <string name="main_placeholder_content_description">WAMEED Vision application shell. Foundation initialized and core modules are ready.</string>
+    <string name="main_placeholder_status">Offline assistant ready. Active Awareness standby.</string>
+    <string name="main_placeholder_content_description">WAMEED Vision accessible workspace. Offline modules ready and Active Awareness on standby.</string>
+    <string name="main_stop_awareness_button">Stop Active Awareness</string>
+    <string name="main_stop_awareness_description">Immediately stop camera awareness and silence non-critical guidance</string>
+    <string name="main_push_to_talk_button">Push to Talk</string>
+    <string name="main_push_to_talk_description">Activate explicit offline voice command listening</string>
 </resources>

@@ -1,29 +1,27 @@
 # Module Ownership Map — WAMEED-Vision
 
-This document defines all **16 logical ownership boundaries** established in `Phase 1 Architecture v1.2` and `Phase 4 Implementation Blueprint v1.1`, their allowed and forbidden dependencies, and their mapping to the current `WP-01` 6-module Gradle layout.
-
-> **Open Decision Note**: `Gradle Module Count` (whether future logical boundaries become separate Gradle submodules or packages inside bounded modules beyond the initial 6 WP-01 modules) remains **explicitly open** in [`docs/implementation/OPEN_DECISIONS.md`](../implementation/OPEN_DECISIONS.md) until their corresponding Work Packages (`WP-02+`) are planned.
+This document defines all **16 logical ownership boundaries** established in `Phase 1 Architecture v1.2` and `Phase 4 Implementation Blueprint v1.1`, their allowed and forbidden dependencies, and their mapping to the finalized `WP-10` / `ADR-016` **16-module Gradle layout**.
 
 ## 1. The 16 Logical Ownership Boundaries
 
-| # | Logical Boundary | Owns | Must NOT Own | WP-01 Physical Mapping |
-|---|------------------|------|--------------|------------------------|
+| # | Logical Boundary | Owns | Must NOT Own | Physical Mapping (`ADR-016`) |
+|---|------------------|------|--------------|------------------------------|
 | 1 | `:app` | Composition Root, dependency wiring, app startup | Business logic, inference, repositories | Gradle `:app` |
 | 2 | `:core:common` | Pure primitives, time/ID/result/error abstractions | Android APIs or feature logic | Gradle `:core:common` |
 | 3 | `:core:contracts` | Typed public contracts, event schemas, ports | Adapter implementations | Gradle `:core:contracts` |
 | 4 | `:core:domain` | Kotlin-only domain models and invariants | Room/Android/Runtime types | Gradle `:core:domain` |
 | 5 | `:core:coordination` | Event routing, context, task/resource coordination abstractions | Direct feature decisions | Gradle `:core:coordination` |
 | 6 | `:core:application` | Use cases and application orchestration | Direct runtime/DB/Camera implementation | Gradle `:core:application` |
-| 7 | `:features:perception` | Detection, tracking, scene, OCR orchestration | Camera or persistence internals | Deferred (`WP-05`) |
-| 8 | `:features:spatial-safety` | Spatial reasoning, depth/walkable gating, hazard evidence, Safety Supervisor | Agent/LLM authority | Deferred (`WP-05`) |
-| 9 | `:features:voice` | ASR/VAD/TTS/dialogue/speech policy abstractions & orchestration | Unbounded always-on mic | Deferred (`WP-06`) |
-| 10 | `:features:memory` | Object/people/place memory use cases & retrieval policy | Adapter-specific DB/vector implementation | Deferred (`WP-07A`/`WP-07B`) |
-| 11 | `:features:navigation` | Localization, landmarks, map & guidance use cases | Unvalidated metric/path safety claims | Deferred (`WP-08`) |
-| 12 | `:features:agent` | Intent, tool registry, planning, validation & orchestration | Direct DB/runtime/camera/Safety access | Deferred (`WP-09`) |
-| 13 | `:adapters:android` | CameraX/audio/sensor/permission/lifecycle implementations | Feature business logic | Deferred (`WP-03`/`WP-04`) |
-| 14 | `:adapters:ai-runtime` | LiteRT/ONNX/sherpa runtime adapters, model registry/loading/buffer bridges | Product decisions or Agent authority | Deferred (`WP-04`+) |
-| 15 | `:adapters:persistence` | Room/SQLite/encryption/files/vector-store adapter implementations | Feature orchestration | Deferred (`WP-07A`) |
-| 16 | `:presentation` | UI, accessibility surfaces, ViewModels | Inference or domain policy | Deferred (`WP-03`+; placeholder shell in `:app` for `WP-01`) |
+| 7 | `:features:perception` | Detection, tracking, scene, OCR orchestration | Camera or persistence internals | Gradle `:features:perception` |
+| 8 | `:features:spatial-safety` | Spatial reasoning, depth/walkable gating, hazard evidence, Safety Supervisor | Agent/LLM authority | Gradle `:features:spatial-safety` |
+| 9 | `:features:voice` | ASR/VAD/TTS/dialogue/speech policy abstractions & orchestration | Unbounded always-on mic | Gradle `:features:voice` |
+| 10 | `:features:memory` | Object/people/place memory use cases & retrieval policy | Adapter-specific DB/vector implementation | Gradle `:features:memory` |
+| 11 | `:features:navigation` | Localization, landmarks, map & guidance use cases | Unvalidated metric/path safety claims | Gradle `:features:navigation` |
+| 12 | `:features:agent` | Intent, tool registry, planning, validation & orchestration | Direct DB/runtime/camera/Safety access | Gradle `:features:agent` |
+| 13 | `:adapters:android` | CameraX/audio/sensor/permission/lifecycle implementations | Feature business logic | Gradle `:adapters:android` |
+| 14 | `:adapters:ai-runtime` | LiteRT/ONNX/sherpa runtime adapters, model registry/loading/buffer bridges | Product decisions or Agent authority | Gradle `:adapters:ai-runtime` |
+| 15 | `:adapters:persistence` | Room/SQLite/encryption/files/vector-store adapter implementations | Feature orchestration | Gradle `:adapters:persistence` |
+| 16 | `:presentation` | UI, accessibility surfaces, ViewModels, operational diagnostics console | Inference, raw contracts, or domain policy | Gradle `:presentation` |
 
 ## 2. Allowed & Forbidden Dependency Matrix
 

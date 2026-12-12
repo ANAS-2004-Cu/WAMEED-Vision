@@ -30,6 +30,7 @@ dependencies {
     implementation(project(":features:memory"))
     implementation(project(":features:navigation"))
     implementation(project(":features:agent"))
+    implementation(project(":presentation"))
     implementation(project(":adapters:android"))
     implementation(project(":adapters:ai-runtime"))
     implementation(project(":adapters:persistence"))

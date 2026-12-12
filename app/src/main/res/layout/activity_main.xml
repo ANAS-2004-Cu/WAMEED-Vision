@@ -6,6 +6,7 @@
     android:contentDescription="@string/main_placeholder_content_description"
     android:gravity="center"
     android:importantForAccessibility="yes"
+    android:layoutDirection="locale"
     android:orientation="vertical"
     android:padding="24dp">
 
@@ -17,17 +18,42 @@
         android:importantForAccessibility="yes"
         android:minHeight="48dp"
         android:text="@string/main_placeholder_title"
-        android:textAppearance="@android:style/TextAppearance.Material.Headline" />
+        android:textAppearance="@android:style/TextAppearance.Material.Headline"
+        android:textDirection="locale" />
 
     <TextView
         android:id="@+id/placeholderStatus"
         android:layout_width="wrap_content"
         android:layout_height="wrap_content"
         android:layout_marginTop="16dp"
+        android:accessibilityLiveRegion="polite"
         android:focusable="true"
         android:importantForAccessibility="yes"
         android:minHeight="48dp"
         android:text="@string/main_placeholder_status"
-        android:textAppearance="@android:style/TextAppearance.Material.Body1" />
+        android:textAppearance="@android:style/TextAppearance.Material.Body1"
+        android:textDirection="locale" />
+
+    <Button
+        android:id="@+id/pushToTalkButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="24dp"
+        android:contentDescription="@string/main_push_to_talk_description"
+        android:importantForAccessibility="yes"
+        android:minWidth="48dp"
+        android:minHeight="48dp"
+        android:text="@string/main_push_to_talk_button" />
+
+    <Button
+        android:id="@+id/stopAwarenessButton"
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="12dp"
+        android:contentDescription="@string/main_stop_awareness_description"
+        android:importantForAccessibility="yes"
+        android:minWidth="48dp"
+        android:minHeight="48dp"
+        android:text="@string/main_stop_awareness_button" />
 
 </LinearLayout>

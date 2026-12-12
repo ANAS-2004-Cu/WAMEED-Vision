@@ -70,7 +70,7 @@ class GovernanceAndTraceabilityTest {
     }
 
     @Test
-    fun `adr index and individual ADR files cover ADR-001 through ADR-015`() {
+    fun `adr index and individual ADR files cover ADR-001 through ADR-016`() {
         val decisionsDir = File(repoRoot, "docs/decisions")
         val indexFile = File(decisionsDir, "ADR-INDEX.md")
         assertTrue(indexFile.exists(), "docs/decisions/ADR-INDEX.md must exist")
@@ -113,6 +113,10 @@ class GovernanceAndTraceabilityTest {
             "docs/testing/DEFINITION_OF_DONE.md",
             "docs/security-privacy/THREAT_MODEL_BASELINE.md",
             "docs/implementation/RISK_REGISTER.md",
+            "docs/model-registry/MODEL_LIFECYCLE_AND_SWAP_GUIDE.md",
+            "docs/architecture/SYSTEM_CATALOG.md",
+            "docs/security-privacy/SBOM_BASELINE.md",
+            "docs/testing/RELEASE_READINESS_AND_DEVICE_GATES.md",
         )
 
         for (relativePath in requiredFiles) {
@@ -133,19 +137,20 @@ class GovernanceAndTraceabilityTest {
             "FR-024", "FR-025", "FR-026", "FR-027", "FR-028", "FR-029", "FR-030", "FR-031",
             "FR-032", "FR-033", "FR-034", "FR-035", "FR-036", "FR-037", "FR-038", "FR-039",
             "FR-040", "FR-041",
-            "FR-042", "FR-043", "FR-044", "FR-045", "FR-046", "FR-048", "FR-051", "FR-053",
-            "FR-054", "FR-055", "FR-056", "FR-058",
-            "FR-059", "FR-060", "FR-061", "FR-062", "FR-064", "FR-065", "FR-067",
+            "FR-042", "FR-043", "FR-044", "FR-045", "FR-046", "FR-047", "FR-048", "FR-049",
+            "FR-050", "FR-051", "FR-052", "FR-053",
+            "FR-054", "FR-055", "FR-056", "FR-057", "FR-058",
+            "FR-059", "FR-060", "FR-061", "FR-062", "FR-063", "FR-064", "FR-065", "FR-066", "FR-067",
             "SC-01", "SC-02", "SC-03", "SC-04", "SC-05", "SC-06", "SC-07", "SC-08", "SC-09",
             "SC-10", "SC-11", "SC-12",
             "AT-01", "AT-02", "AT-03", "AT-04", "AT-05", "AT-06", "AT-07", "AT-08", "AT-09", "AT-10",
             "AT-11", "AT-12", "AT-13", "AT-14",
-            "P2-INT-002", "P2-INT-006", "P2-INT-013", "P2-INT-014", "P2-INT-016", "P2-INT-017",
+            "P2-INT-002", "P2-INT-006", "P2-INT-016", "P2-INT-017",
         )
         val hostOnlyVerifiedIds = setOf(
             "P2-INT-007", "P2-INT-008", "P2-INT-001", "P2-INT-003", "P2-INT-004", "P2-INT-005",
-            "P2-INT-011", "P2-INT-010", "P2-INT-012", "P2-INT-015", "P2-INT-020", "P2-INT-021",
-            "P2-INT-022",
+            "P2-INT-011", "P2-INT-010", "P2-INT-012", "P2-INT-013", "P2-INT-014", "P2-INT-015",
+            "P2-INT-020", "P2-INT-021", "P2-INT-022", "P2-INT-023",
         )
         for (verifiedId in wp02CoreVerifiedIds) {
             val row = rowsById[verifiedId] ?: error("Missing $verifiedId in traceability.csv")
@@ -217,7 +222,7 @@ class GovernanceAndTraceabilityTest {
         const val AT_COUNT = 14
         const val INT_COUNT = 24
         const val EXPECTED_TOTAL_ROWS = FR_COUNT + SC_COUNT + AT_COUNT + INT_COUNT
-        const val ADR_COUNT = 15
+        const val ADR_COUNT = 16
         const val OPEN_DECISION_COUNT = 14
         const val TWO_DIGITS = 2
         const val THREE_DIGITS = 3

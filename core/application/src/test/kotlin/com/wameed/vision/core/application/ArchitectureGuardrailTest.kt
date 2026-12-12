@@ -197,10 +197,11 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
-    fun `module dependency graph matches WP-09 rules and has zero cycles`() {
+    fun `module dependency graph matches WP-10 ADR-016 16-module rules and has zero cycles`() {
         val modules = parseIncludedModules(File(repoRoot, "settings.gradle.kts"))
         val expectedModules = setOf(
             ":app",
+            ":presentation",
             ":adapters:android",
             ":adapters:ai-runtime",
             ":adapters:persistence",
@@ -216,13 +217,23 @@ class ArchitectureGuardrailTest {
             ":core:coordination",
             ":core:application",
         )
-        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare only the 15 WP-09 modules")
+        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare all 16 WP-10 modules")
 
         val dependenciesByModule = modules.associateWith { module ->
             parseProjectDependencies(File(moduleDir(module), "build.gradle.kts"))
         }
         assertCoreModuleDependencies(dependenciesByModule)
         assertAdapterAndFeatureDependencies(dependenciesByModule)
+        assertEquals(
+            setOf(":core:common", ":core:domain", ":core:application"),
+            dependenciesByModule[":presentation"],
+            ":presentation must depend ONLY on :core:common, :core:domain, and :core:application",
+        )
+        assertNoForbiddenImports(
+            ":presentation",
+            moduleDir(":presentation"),
+            listOf("com.wameed.vision.core.contracts.", "com.wameed.vision.features.", "com.wameed.vision.adapters."),
+        )
         assertNoCycles(dependenciesByModule)
     }
 
@@ -257,6 +268,7 @@ class ArchitectureGuardrailTest {
     fun `android manifests do not declare INTERNET permission`() {
         val manifestPaths = listOf(
             "app/src/main/AndroidManifest.xml",
+            "presentation/src/main/AndroidManifest.xml",
             "adapters/android/src/main/AndroidManifest.xml",
             "adapters/ai-runtime/src/main/AndroidManifest.xml",
             "adapters/persistence/src/main/AndroidManifest.xml",

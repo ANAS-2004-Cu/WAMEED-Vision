@@ -113,6 +113,8 @@ import com.wameed.vision.features.voice.RuleBasedMultilingualIntentParser
 import com.wameed.vision.features.voice.VoiceInteractionPipeline
 import com.wameed.vision.features.voice.VoicePipelineCollaborators
 import com.wameed.vision.features.voice.VoicePipelineEngines
+import com.wameed.vision.presentation.ExecutionSystemActivityConsole
+import com.wameed.vision.presentation.WameedAccessibilityStateHolder
 import java.util.UUID
 
 /**
@@ -188,6 +190,10 @@ class WameedApplication : Application() {
         private set
     lateinit var agentCoordinator: AgentCoordinator
         private set
+    lateinit var executionConsole: ExecutionSystemActivityConsole
+        private set
+    lateinit var accessibilityStateHolder: WameedAccessibilityStateHolder
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -221,6 +227,11 @@ class WameedApplication : Application() {
         wireNavigationFeature()
         wireAgentFeature()
         wireRuntimeAndSafetyPipeline()
+        val console = ExecutionSystemActivityConsole()
+        executionConsole = console
+        accessibilityStateHolder = WameedAccessibilityStateHolder(clock, console).apply {
+            projectSafetyRecord(contextStore.currentSafetyDecision())
+        }
     }
 
     private fun wirePersistenceFoundation() {

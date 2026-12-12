@@ -1,42 +1,55 @@
 # WAMEED-Vision (`com.wameed.vision`)
 
-Offline-first, on-device assistive vision system for blind and low-vision users, built on a strict modular clean-architecture foundation.
+Offline-first, on-device assistive vision system for blind and low-vision users, built on a strict **16-module Modular Monolith (`ADR-016`)** with deterministic safety invariants, offline encrypted storage, hybrid memory retrieval, safety-gated indoor navigation, and least-privilege agent orchestration.
 
 ## Purpose & Ownership
-`WAMEED-Vision` provides the root multi-module Android + pure-Kotlin JVM repository, locked toolchain (`Gradle 8.9`, `AGP 8.7.3`, `Kotlin 2.0.21`, `KSP 2.0.21-1.0.28`, `JDK 21`), shared build conventions (`build-logic/convention-plugins`), static analysis (`Detekt` + Android `Lint`), and automated architecture boundary guardrails (`WP-01`).
+`WAMEED-Vision` provides an entirely local, privacy-preserving Android assistive system targeting **Samsung Galaxy A23 (`Snapdragon 680`, API 24–35)** with locked toolchain governance (`Gradle 8.9`, `AGP 8.7.3`, `Kotlin 2.0.21`, `JDK 21`), `Detekt` + Android `Lint`, and automated boundary/traceability verification.
 
 ## Structure
-- `build-logic/convention-plugins`: Included Gradle build providing shared JVM, Android application, Detekt, Lint, and test conventions.
-- `:app` (`app/`): Composition root shell (`WameedApplication`, TalkBack-accessible `MainActivity` placeholder).
-- `:core:common` (`core/common/`): Pure Kotlin primitives (`Clock`, `IdGenerator`, `AppResult`, `DomainError`).
-- `:core:contracts` (`core/contracts/`): Typed event envelopes, freshness/completeness/frame/lease enums, and port markers.
-- `:core:domain` (`core/domain/`): Pure domain entities and safety state models (`SafetyDecisionState`).
-- `:core:coordination` (`core/coordination/`): Decoupled routing, context, task, resource, and freshness contracts.
-- `:core:application` (`core/application/`): Use-case orchestration boundary markers.
+All **16 Gradle modules** (`ADR-016` / [`MODULE_OWNERSHIP_MAP.md`](docs/architecture/MODULE_OWNERSHIP_MAP.md)):
+- `:app` (`app/`): Composition root (`WameedApplication`), TalkBack-accessible `MainActivity`, offline manifest.
+- `:presentation` (`presentation/`): Accessible UI modes (`AUDIO_FIRST`, `VISUAL_AUDIO`, `TOUCH_ASSISTED`, `DEMO_DIAGNOSTIC`), RTL/LTR state, and `ExecutionSystemActivityConsole`.
+- `:core:common`, `:core:contracts`, `:core:domain`, `:core:coordination`, `:core:application`: Pure-Kotlin JVM contracts, event schemas, domain safety invariants, task/buffer/resource coordination, and application orchestrators.
+- `:features:perception`, `:features:spatial-safety`, `:features:voice`, `:features:memory`, `:features:navigation`, `:features:agent`: Six isolated pure-Kotlin JVM feature modules with zero cross-feature or feature-to-adapter imports.
+- `:adapters:android`, `:adapters:ai-runtime`, `:adapters:persistence`: Replaceable Android platform, AI runtime residency/SHA-256 verification, and fail-closed encrypted local storage adapters.
+
+See [`SYSTEM_CATALOG.md`](docs/architecture/SYSTEM_CATALOG.md) for full module-by-module symbol details and [`MODEL_LIFECYCLE_AND_SWAP_GUIDE.md`](docs/model-registry/MODEL_LIFECYCLE_AND_SWAP_GUIDE.md) for model training, quantization, SHA-256 pinning, swapping, and rollback instructions.
 
 ## Public API
-Each module exposes only its minimal WP-01 structural contracts and shell entry points. See each module's `README.md` for symbol-level details.
+Each module exposes only typed port interfaces (`:core:contracts`), immutable domain models (`:core:domain`), pure-common application orchestrators (`:core:application`), and UI projections (`:presentation`). See each module's `README.md` for symbol-level details.
 
 ## Allowed & Forbidden Dependencies
-- Pure JVM core modules (`:core:common`, `:core:contracts`, `:core:domain`, `:core:coordination`, `:core:application`) depend ONLY on Kotlin stdlib and their explicitly permitted internal `:core:*` siblings.
-- Forbidden across the repository in WP-01: `android.*` / `androidx.*` in pure core modules, network libraries, `android.permission.INTERNET`, and ML/DB/camera dependencies (`litert`, `onnxruntime`, `sherpa-onnx`, `sqlcipher`, `camerax`, `mediapipe`, `androidx.room.*`).
+- Pure-JVM modules (`:core:*`, `:features:*`) allow ONLY Kotlin stdlib, Coroutines (where specified), and permitted inward `:core:*` modules.
+- `:presentation` allows ONLY `:core:common`, `:core:domain`, `:core:application`, and AndroidX UI/Lifecycle libraries.
+- Forbidden everywhere: `android.permission.INTERNET`, network/cloud clients, cross-feature imports, Feature-to-Adapter imports, raw platform/native handle leaks (`ImageProxy`, `HardwareBuffer`, `OrtSession`, `SQLiteDatabase`), hidden Chain-of-Thought rendering, and `isSafe: Boolean`.
 
 ## Data Flow
-`:app` acts as the composition root wiring `:core:application`, `:core:coordination`, `:core:domain`, `:core:contracts`, and `:core:common`. All runtime data flows remain interface-only in WP-01.
+1. Platform gateways (`CameraX`, `AudioRecord`, `SensorManager`) register bounded latest-frame leases (`BufferLeaseManager`).
+2. `LivePerceptionPipeline -> DefaultSpatialReasoningService -> DefaultSafetySupervisor` evaluates hazards independently of Agent/LLM and preempts non-critical speech (`PrioritySpeechPolicyDispatcher`).
+3. `VoiceInteractionPipeline`, `Object/People/Place` memory services, and `SafetyGatedNavigationService` coordinate through `ContextStore` and `TaskCoordinator`.
+4. `HybridAgentOrchestrator` decomposes user requests through 9 least-privilege components (`PermissionGate`, `ToolRegistry`, `BoundedAgentToolExecutor`, `GroundedResponseComposer`) without bypassing Safety Supervisor.
 
 ## Lifecycle/Resources
-Build and CI lifecycle is governed by `./gradlew clean build check` (`gradlew.bat clean build check` on Windows) using JDK 21 and Android SDK `compileSdk = 35` / `targetSdk = 35` / `minSdk = 24`.
+Build and verification run completely offline (`compileSdk = 35`, `targetSdk = 35`, `minSdk = 24`, JDK 21) enforcing the `800 MB` RAM target (`1000 MB` sustained margin / `1024 MB` hard ceiling via `ADR-012`), zero cold-start model preloading, and cold process-death epoch invalidation (`P2-INT-016`).
 
 ## Error Handling
-Core boundaries communicate failures explicitly via `AppResult<T>` and typed `DomainError` subtypes rather than unchecked exception propagation.
+Every module returns typed `AppResult<T>` / `OperationOutcome<T>` with categorized `DomainError`s (`INPUT_ERROR`, `PERMISSION_ERROR`, `RESOURCE_ERROR`, `RUNTIME_ERROR`, `TIMEOUT`, `DATA_ERROR`, `INTERNAL_ERROR`), isolating storage, TTS, runtime, and tool failures without crashing or dropping safety monitoring.
 
 ## Testing
-Run `gradlew.bat clean build check` (or `./gradlew clean build check` on Linux/CI) to execute unit tests, architecture/manifest/documentation guardrail tests, Android Lint, and Detekt.
+Run full offline verification on Windows PowerShell:
+```powershell
+$env:JAVA_HOME = "C:\Users\ansla\.jdks\jbr-21.0.11"
+$env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
+.\gradlew.bat clean build check --offline "-Pkotlin.compiler.execution.strategy=in-process"
+```
+This executes Detekt (`maxIssues: 0`), Android Lint, architecture & traceability guardrails, and the full host/Robolectric unit and E2E test suites across all 16 modules.
 
 ## Extension/Replacement
-Subsequent work packages (`WP-00` governance/traceability and `WP-02+` adapters/features) extend the repository by implementing outbound/inbound ports defined in `:core:contracts` and `:core:coordination` without violating core purity.
+- **Models & Runtimes**: Implement `ServiceRuntimeAdapter` in `:adapters:ai-runtime` and follow [`MODEL_LIFECYCLE_AND_SWAP_GUIDE.md`](docs/model-registry/MODEL_LIFECYCLE_AND_SWAP_GUIDE.md).
+- **Persistence & Vectors**: Swap `LocalMemoryPersistencePort` or `LocalVectorIndexPort` behind `:adapters:persistence` (`P3-OD-06`, `P3-OD-07`).
+- **Governance Documents**: [`SBOM_BASELINE.md`](docs/security-privacy/SBOM_BASELINE.md) | [`RELEASE_READINESS_AND_DEVICE_GATES.md`](docs/testing/RELEASE_READINESS_AND_DEVICE_GATES.md).
 
 ## Constraints
-- Offline-only operation: `android.permission.INTERNET` is strictly forbidden.
-- Machine-specific paths (`local.properties`) must remain gitignored.
-- No boolean `isSafe` safety collapse in `:core:domain`.
+- Offline-only operation (`android.permission.INTERNET` strictly absent).
+- Machine-specific `local.properties` and binary ML weights (`.tflite`, `.onnx`, `.bin`, `.gguf`) must never be committed.
+- Open physical **Samsung Galaxy A23** hardware & licensing release gates (`P3-OD-01..P3-OD-14`) remain explicitly documented as pending in [`RELEASE_READINESS_AND_DEVICE_GATES.md`](docs/testing/RELEASE_READINESS_AND_DEVICE_GATES.md) and [`traceability.csv`](docs/testing/traceability.csv) (`HOST_VERIFIED_DEVICE_PENDING`).
