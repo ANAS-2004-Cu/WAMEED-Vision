@@ -25,6 +25,7 @@ dependencies {
     implementation(project(":core:coordination"))
     implementation(project(":core:application"))
     implementation(project(":adapters:android"))
+    implementation(project(":adapters:ai-runtime"))
 
     implementation(libs.androidx.core.ktx)
     implementation(libs.androidx.activity)

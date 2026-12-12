@@ -1,6 +1,11 @@
 package com.wameed.vision
 
 import android.app.Application
+import com.wameed.vision.adapters.airuntime.AndroidDeviceResourceProfiler
+import com.wameed.vision.adapters.airuntime.CpuReferenceRuntimeAdapter
+import com.wameed.vision.adapters.airuntime.DefaultModelResidencyManager
+import com.wameed.vision.adapters.airuntime.ResilientServiceRuntimeOrchestrator
+import com.wameed.vision.adapters.airuntime.Sha256ModelIntegrityVerifier
 import com.wameed.vision.adapters.android.AndroidAudioCaptureAdapter
 import com.wameed.vision.adapters.android.AndroidClock
 import com.wameed.vision.adapters.android.AndroidSensorGateway
@@ -13,15 +18,17 @@ import com.wameed.vision.core.contracts.platform.AudioCaptureGateway
 import com.wameed.vision.core.contracts.platform.CameraSessionGateway
 import com.wameed.vision.core.contracts.platform.SensorGateway
 import com.wameed.vision.core.contracts.platform.SessionEpochGuard
+import com.wameed.vision.core.contracts.runtime.DeviceResourceProfiler
+import com.wameed.vision.core.contracts.runtime.ModelResidencyManager
+import com.wameed.vision.core.contracts.runtime.RuntimeEngineType
 import com.wameed.vision.core.coordination.DefaultBufferLeaseManager
 import java.util.UUID
 
 /**
  * Composition root shell for WAMEED-Vision.
  *
- * Advances the durable process epoch in [onCreate] so stale sessions/handles from prior killed
- * OS processes are rejected (`P2-INT-016`), and wires platform gateways without auto-starting
- * camera or microphone hardware on launch (`FR-061`, `FR-067`).
+ * Advances the durable process epoch in [onCreate] (`P2-INT-016`) and wires platform and
+ * runtime/resource gateways without auto-starting camera/mic hardware or loading ML models at startup.
  */
 class WameedApplication : Application() {
 
@@ -39,6 +46,14 @@ class WameedApplication : Application() {
         private set
     lateinit var sensorGateway: SensorGateway
         private set
+    lateinit var modelIntegrityVerifier: Sha256ModelIntegrityVerifier
+        private set
+    lateinit var modelResidencyManager: ModelResidencyManager
+        private set
+    lateinit var deviceResourceProfiler: DeviceResourceProfiler
+        private set
+    lateinit var serviceRuntimeOrchestrator: ResilientServiceRuntimeOrchestrator
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -52,6 +67,10 @@ class WameedApplication : Application() {
             clock = androidClock,
             idGenerator = uuidGenerator,
         )
+        val verifier = Sha256ModelIntegrityVerifier(androidClock)
+        val residency = DefaultModelResidencyManager(androidClock)
+        val profiler = AndroidDeviceResourceProfiler(this, androidClock)
+        val cpuAdapter = CpuReferenceRuntimeAdapter(androidClock, uuidGenerator)
 
         clock = androidClock
         idGenerator = uuidGenerator
@@ -72,6 +91,16 @@ class WameedApplication : Application() {
         sensorGateway = AndroidSensorGateway(
             context = this,
             clock = androidClock,
+        )
+        modelIntegrityVerifier = verifier
+        modelResidencyManager = residency
+        deviceResourceProfiler = profiler
+        serviceRuntimeOrchestrator = ResilientServiceRuntimeOrchestrator(
+            clock = androidClock,
+            integrityVerifier = verifier,
+            residencyManager = residency,
+            resourceProfiler = profiler,
+            enginesByType = mapOf(RuntimeEngineType.CPU_REFERENCE to cpuAdapter),
         )
     }
 

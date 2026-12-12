@@ -55,30 +55,41 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
-    fun `adapters android has zero runtime or db dependencies and leaks no platform types in public methods`() {
-        val adapterDir = moduleDir(":adapters:android")
-        val forbiddenAdapterBuildTokens = listOf(
-            "onnxruntime",
-            "litert",
-            "sherpa-onnx",
-            "sqlcipher",
-            "androidx.room",
-            ":features:",
+    fun `adapters android and ai-runtime keep isolation boundaries and leak no native or platform types`() {
+        val androidAdapterDir = moduleDir(":adapters:android")
+        val forbiddenAndroidTokens = listOf(
+            "onnxruntime", "litert", "sherpa-onnx", "sqlcipher", "androidx.room", ":features:",
         )
         assertNoForbiddenBuildTokens(
             ":adapters:android",
-            File(adapterDir, "build.gradle.kts"),
-            forbiddenAdapterBuildTokens,
+            File(androidAdapterDir, "build.gradle.kts"),
+            forbiddenAndroidTokens,
         )
 
-        val mainKtDir = File(adapterDir, "src/main/kotlin")
-        val ktFiles = mainKtDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
-        assertTrue(ktFiles.isNotEmpty(), ":adapters:android must contain Kotlin source files")
-        ktFiles.forEach(::assertNoPublicPlatformTypeLeaks)
+        val aiRuntimeDir = moduleDir(":adapters:ai-runtime")
+        val forbiddenAiTokens = listOf(
+            "onnxruntime", "litert", "sherpa-onnx", "sqlcipher", "androidx.room", ":features:", ":adapters:android",
+        )
+        assertNoForbiddenBuildTokens(":adapters:ai-runtime", File(aiRuntimeDir, "build.gradle.kts"), forbiddenAiTokens)
+
+        val adapterDirs = listOf(androidAdapterDir, aiRuntimeDir)
+        for (dir in adapterDirs) {
+            val mainKtDir = File(dir, "src/main/kotlin")
+            val ktFiles = mainKtDir.walkTopDown().filter { it.isFile && it.extension == "kt" }.toList()
+            assertTrue(ktFiles.isNotEmpty(), "${dir.name} must contain Kotlin source files")
+            ktFiles.forEach(::assertNoPublicPlatformTypeLeaks)
+        }
     }
 
     private fun assertNoPublicPlatformTypeLeaks(ktFile: File) {
-        val leakedTokens = listOf("ImageProxy", "HardwareBuffer", "AudioRecord", "Context")
+        val leakedTokens = listOf(
+            "ImageProxy",
+            "HardwareBuffer",
+            "AudioRecord",
+            "Context",
+            "OrtSession",
+            "CompiledModel",
+        )
         var inPublicTopLevelType = true
         for ((lineIdx, rawLine) in ktFile.readLines().withIndex()) {
             val trimmed = rawLine.trim()
@@ -114,18 +125,19 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
-    fun `module dependency graph matches WP-03 rules and has zero cycles`() {
+    fun `module dependency graph matches WP-04 rules and has zero cycles`() {
         val modules = parseIncludedModules(File(repoRoot, "settings.gradle.kts"))
         val expectedModules = setOf(
             ":app",
             ":adapters:android",
+            ":adapters:ai-runtime",
             ":core:common",
             ":core:contracts",
             ":core:domain",
             ":core:coordination",
             ":core:application",
         )
-        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare only the 7 WP-03 modules")
+        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare only the 8 WP-04 modules")
 
         val dependenciesByModule = modules.associateWith { module ->
             parseProjectDependencies(File(moduleDir(module), "build.gradle.kts"))
@@ -146,6 +158,10 @@ class ArchitectureGuardrailTest {
             setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination"),
             dependenciesByModule[":adapters:android"],
         )
+        assertEquals(
+            setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination"),
+            dependenciesByModule[":adapters:ai-runtime"],
+        )
 
         assertNoCycles(dependenciesByModule)
     }
@@ -155,6 +171,7 @@ class ArchitectureGuardrailTest {
         val manifestPaths = listOf(
             "app/src/main/AndroidManifest.xml",
             "adapters/android/src/main/AndroidManifest.xml",
+            "adapters/ai-runtime/src/main/AndroidManifest.xml",
         )
         for (manifestPath in manifestPaths) {
             val manifestFile = File(repoRoot, manifestPath)

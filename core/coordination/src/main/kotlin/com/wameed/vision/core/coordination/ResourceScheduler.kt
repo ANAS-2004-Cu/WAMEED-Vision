@@ -12,22 +12,12 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * System-wide compute/memory/thermal operational pressure tier (`Phase 2`, Sec. 6).
  */
-enum class SystemResourceState {
-    NORMAL,
-    CONSTRAINED,
-    CRITICAL,
-    RECOVERY,
-}
+typealias SystemResourceState = com.wameed.vision.core.common.SystemResourceState
 
 /**
  * Scheduling priority tiers enforced across coordinated tasks (`Phase 2`, Sec. 6).
  */
-enum class PriorityClass {
-    SAFETY_CRITICAL,
-    INTERACTIVE_FOREGROUND,
-    BACKGROUND_USEFUL,
-    OPTIONAL_ENHANCEMENT,
-}
+typealias PriorityClass = com.wameed.vision.core.common.PriorityClass
 
 /**
  * Outcome of evaluating whether a task may execute under current [SystemResourceState] and budget.

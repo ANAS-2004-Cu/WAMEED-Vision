@@ -18,6 +18,8 @@ Owns canonical cross-boundary metadata, schema validation, and port contracts (`
 - `src/main/kotlin/com/wameed/vision/core/contracts/platform/CameraPlatformContracts.kt`
 - `src/main/kotlin/com/wameed/vision/core/contracts/platform/AudioCaptureContracts.kt`
 - `src/main/kotlin/com/wameed/vision/core/contracts/platform/SensorAndEpochContracts.kt`
+- `src/main/kotlin/com/wameed/vision/core/contracts/runtime/RuntimeModels.kt`
+- `src/main/kotlin/com/wameed/vision/core/contracts/runtime/RuntimePorts.kt`
 
 ## Public API
 - `EventEnvelope<T : ContractPayload>`, `PayloadReference`, `DomainConfidence`, `ConfidenceEvidenceType`
@@ -27,6 +29,7 @@ Owns canonical cross-boundary metadata, schema validation, and port contracts (`
 - `BufferLeaseState` (`ALLOCATED`, `PUBLISHED`, `LEASED`, `EXPIRED`, `RELEASED`), `BufferPoolKind`, `BufferDropReason`, `BufferDescriptor`, `LeaseToken`, `NativeWorkToken`, `BufferPoolMetrics`, `BufferRecord`, `BufferLeaseManager`
 - `ContractPayload`, `Port`, `InboundPort`, `OutboundPort`, `IdempotencyStore`, `IsolatedResultRecord`, `DeadLetterOrIsolatedResultSink`
 - Platform Ports: `CameraSessionGateway`, `CameraSessionState`, `CameraCapabilityReport`, `CameraFrameMetadata`, `PixelFormatType`, `AudioCaptureGateway`, `AudioCaptureState`, `SensorGateway`, `SensorCapabilityReport`, `MotionSample`, `SensorSampleReliability`, `Vector3`, `Quaternion`, `SessionEpochGuard`
+- Runtime & Resource Ports: `RuntimeEngineType`, `AcceleratorType`, `ServiceCapabilityType`, `ModelPromotionStatus`, `CandidateTrackRole`, `ModelManifest`, `WorkloadProfile`, `MemorySnapshot`, `ThermalSeverity`, `DeviceCapabilityProfile`, `ThreadBudgetPlan`, `ResourceAdaptationRecommendation`, `ModelIntegrityVerifier`, `VerifiedModelArtifact`, `ModelSessionHandle`, `RuntimeInferenceInput`, `RuntimeInferenceOutput`, `ServiceRuntimeAdapter`, `ModelResidencyManager`, `DeviceResourceProfiler`
 
 ## Allowed & Forbidden Dependencies
 - **Allowed**: `:core:common`, Kotlin stdlib, JUnit 5 (test only).

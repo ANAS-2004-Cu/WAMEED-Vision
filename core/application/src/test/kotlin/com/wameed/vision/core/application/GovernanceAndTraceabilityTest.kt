@@ -42,6 +42,7 @@ class GovernanceAndTraceabilityTest {
             "IN_PROGRESS",
             "CONTRACT_VERIFIED",
             "VERIFIED_IN_CORE",
+            "VERIFIED_IN_HOST",
             "HOST_VERIFIED_DEVICE_PENDING",
             "PASSED",
         )
@@ -125,17 +126,25 @@ class GovernanceAndTraceabilityTest {
 
     private fun assertWp02AndWp03TraceabilityStatuses(rowsById: Map<String, List<String>>) {
         val wp02CoreVerifiedIds = setOf("P2-INT-009", "P2-INT-018", "P2-INT-019", "P2-INT-024")
-        val wp03HostVerifiedIds = setOf(
-            "FR-001", "FR-034", "FR-059", "FR-061", "FR-067",
-            "AT-09", "AT-10", "AT-13", "P2-INT-002", "P2-INT-006", "P2-INT-016", "P2-INT-017",
+        val hostVerifiedPendingIds = setOf(
+            "FR-001", "FR-034", "FR-051", "FR-059", "FR-060", "FR-061", "FR-064", "FR-067",
+            "AT-08", "AT-09", "AT-10", "AT-13", "AT-14",
+            "P2-INT-002", "P2-INT-006", "P2-INT-013", "P2-INT-014", "P2-INT-016", "P2-INT-017",
         )
+        val wp04HostVerifiedIds = setOf("P2-INT-007", "P2-INT-008")
         for (verifiedId in wp02CoreVerifiedIds) {
             val row = rowsById[verifiedId] ?: error("Missing $verifiedId in traceability.csv")
             assertEquals("VERIFIED_IN_CORE", row[8], "$verifiedId must be VERIFIED_IN_CORE in WP-02")
             assertFalse(row[6] == "PENDING" || row[6].isBlank(), "$verifiedId must record exact test_id")
             assertFalse(row[7] == "PENDING" || row[7].isBlank(), "$verifiedId must record evidence_artifact")
         }
-        for (hostId in wp03HostVerifiedIds) {
+        for (hostOnlyId in wp04HostVerifiedIds) {
+            val row = rowsById[hostOnlyId] ?: error("Missing $hostOnlyId in traceability.csv")
+            assertEquals("VERIFIED_IN_HOST", row[8], "$hostOnlyId must be VERIFIED_IN_HOST in WP-04")
+            assertFalse(row[6] == "PENDING" || row[6].isBlank(), "$hostOnlyId must record exact test_id")
+            assertFalse(row[7] == "PENDING" || row[7].isBlank(), "$hostOnlyId must record evidence_artifact")
+        }
+        for (hostId in hostVerifiedPendingIds) {
             val row = rowsById[hostId] ?: error("Missing $hostId in traceability.csv")
             assertEquals("HOST_VERIFIED_DEVICE_PENDING", row[8], "$hostId must be HOST_VERIFIED_DEVICE_PENDING")
             assertFalse(row[6] == "PENDING" || row[6].isBlank(), "$hostId must record exact test_id")

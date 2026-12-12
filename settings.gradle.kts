@@ -25,6 +25,7 @@ rootProject.name = "WAMEED-Vision"
 
 include(":app")
 include(":adapters:android")
+include(":adapters:ai-runtime")
 include(":core:common")
 include(":core:contracts")
 include(":core:domain")

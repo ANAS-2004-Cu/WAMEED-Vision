@@ -16,8 +16,8 @@ Owns Android application startup (`WameedApplication`), the minimal TalkBack-acc
 - `com.wameed.vision.MainActivity`
 
 ## Allowed & Forbidden Dependencies
-- **Allowed**: `:core:common`, `:core:contracts`, `:core:domain`, `:core:coordination`, `:core:application`, `:adapters:android`, `androidx.core:core-ktx`, `androidx.activity:activity`.
-- **Forbidden**: `android.permission.INTERNET`, network clients, ML/AI/DB dependencies in WP-03, and feature business logic.
+- **Allowed**: `:core:common`, `:core:contracts`, `:core:domain`, `:core:coordination`, `:core:application`, `:adapters:android`, `:adapters:ai-runtime`, `androidx.core:core-ktx`, `androidx.activity:activity`.
+- **Forbidden**: `android.permission.INTERNET`, network clients, direct feature business logic, or bundled `.tflite`/`.onnx`/`.bin` binaries.
 
 ## Data Flow
 In WP-01, `:app` renders a static TalkBack-accessible status screen and performs no runtime data routing or domain execution.
