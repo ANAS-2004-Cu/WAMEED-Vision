@@ -7,11 +7,11 @@ Offline-first, on-device assistive vision system for blind and low-vision users,
 
 ## Structure
 All **16 Gradle modules** (`ADR-016` / [`MODULE_OWNERSHIP_MAP.md`](docs/architecture/MODULE_OWNERSHIP_MAP.md)):
-- `:app` (`app/`): Composition root (`WameedApplication`), TalkBack-accessible `MainActivity`, offline manifest.
-- `:presentation` (`presentation/`): Accessible UI modes (`AUDIO_FIRST`, `VISUAL_AUDIO`, `TOUCH_ASSISTED`, `DEMO_DIAGNOSTIC`), RTL/LTR state, and `ExecutionSystemActivityConsole`.
+- `:app` (`app/`): Composition root (`WameedApplication`), `LivePipelineRuntimeBridge`, 3-screen OLED dark `MainActivity` + `BoundingBoxOverlayView`, build-time `:app:provisionOfflineModels` (`SHA-256`), offline manifest (`tools:node="remove"` stripping transitive `INTERNET`).
+- `:presentation` (`presentation/`): Interactive UI modes & 3-screen tabs (`LIVE_VISION`, `OLED_BLACK_SAVER`, `SYSTEM_CONSOLE`), `DetectedBoxUiModel`, `SystemConsoleTelemetry`, voice tab switching, RTL/LTR state, and `ExecutionSystemActivityConsole`.
 - `:core:common`, `:core:contracts`, `:core:domain`, `:core:coordination`, `:core:application`: Pure-Kotlin JVM contracts, event schemas, domain safety invariants, task/buffer/resource coordination, and application orchestrators.
 - `:features:perception`, `:features:spatial-safety`, `:features:voice`, `:features:memory`, `:features:navigation`, `:features:agent`: Six isolated pure-Kotlin JVM feature modules with zero cross-feature or feature-to-adapter imports.
-- `:adapters:android`, `:adapters:ai-runtime`, `:adapters:persistence`: Replaceable Android platform, AI runtime residency/SHA-256 verification, and fail-closed encrypted local storage adapters.
+- `:adapters:android`, `:adapters:ai-runtime`, `:adapters:persistence`: Replaceable Android platform (`CameraX`, `AudioRecord`, `SensorManager`, `TextToSpeech`, offline `SpeechRecognizer`), `LiteRT` + `ML Kit` offline OCR + model residency/SHA-256 verification, and fail-closed encrypted local storage adapters.
 
 See [`SYSTEM_CATALOG.md`](docs/architecture/SYSTEM_CATALOG.md) for full module-by-module symbol details and [`MODEL_LIFECYCLE_AND_SWAP_GUIDE.md`](docs/model-registry/MODEL_LIFECYCLE_AND_SWAP_GUIDE.md) for model training, quantization, SHA-256 pinning, swapping, and rollback instructions.
 

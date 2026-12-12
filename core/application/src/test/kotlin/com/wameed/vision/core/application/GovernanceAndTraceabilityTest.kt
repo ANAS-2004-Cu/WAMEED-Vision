@@ -222,7 +222,7 @@ class GovernanceAndTraceabilityTest {
         const val AT_COUNT = 14
         const val INT_COUNT = 24
         const val EXPECTED_TOTAL_ROWS = FR_COUNT + SC_COUNT + AT_COUNT + INT_COUNT
-        const val ADR_COUNT = 16
+        const val ADR_COUNT = 17
         const val OPEN_DECISION_COUNT = 14
         const val TWO_DIGITS = 2
         const val THREE_DIGITS = 3

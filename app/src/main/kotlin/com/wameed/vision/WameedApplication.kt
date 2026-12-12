@@ -4,12 +4,16 @@ import android.app.Application
 import com.wameed.vision.adapters.airuntime.AndroidDeviceResourceProfiler
 import com.wameed.vision.adapters.airuntime.CpuReferenceRuntimeAdapter
 import com.wameed.vision.adapters.airuntime.DefaultModelResidencyManager
+import com.wameed.vision.adapters.airuntime.LiteRtObjectDetectorAdapter
+import com.wameed.vision.adapters.airuntime.MlKitOfflineOcrAdapter
 import com.wameed.vision.adapters.airuntime.ResilientServiceRuntimeOrchestrator
 import com.wameed.vision.adapters.airuntime.Sha256ModelIntegrityVerifier
 import com.wameed.vision.adapters.android.AndroidAudioCaptureAdapter
 import com.wameed.vision.adapters.android.AndroidClock
+import com.wameed.vision.adapters.android.AndroidOfflineSpeechRecognizerAdapter
 import com.wameed.vision.adapters.android.AndroidSensorGateway
 import com.wameed.vision.adapters.android.AndroidSessionEpochGuard
+import com.wameed.vision.adapters.android.AndroidSystemTtsAdapter
 import com.wameed.vision.adapters.android.CameraXSessionAdapter
 import com.wameed.vision.adapters.persistence.AndroidKeystoreEnvelopeCipher
 import com.wameed.vision.adapters.persistence.AtomicEncryptedFileVault
@@ -58,16 +62,12 @@ import com.wameed.vision.core.contracts.persistence.LocalMemoryPersistencePort
 import com.wameed.vision.core.contracts.persistence.LocalVectorIndexPort
 import com.wameed.vision.core.contracts.persistence.UserProfileId
 import com.wameed.vision.core.contracts.platform.AudioCaptureGateway
-import com.wameed.vision.core.contracts.platform.CameraFrameMetadata
 import com.wameed.vision.core.contracts.platform.CameraSessionGateway
-import com.wameed.vision.core.contracts.platform.PixelFormatType
 import com.wameed.vision.core.contracts.platform.SensorGateway
 import com.wameed.vision.core.contracts.platform.SessionEpochGuard
-import com.wameed.vision.core.contracts.runtime.AcceleratorType
 import com.wameed.vision.core.contracts.runtime.DeviceResourceProfiler
 import com.wameed.vision.core.contracts.runtime.ModelResidencyManager
 import com.wameed.vision.core.contracts.runtime.RuntimeEngineType
-import com.wameed.vision.core.contracts.runtime.RuntimeInferenceOutput
 import com.wameed.vision.core.contracts.speech.SpeechPolicyPort
 import com.wameed.vision.core.contracts.voice.ActivationMode
 import com.wameed.vision.core.contracts.voice.AudioChunkInput
@@ -103,11 +103,6 @@ import com.wameed.vision.features.navigation.KnownPlaceGraphRouter
 import com.wameed.vision.features.navigation.NavigationServiceCollaborators
 import com.wameed.vision.features.navigation.SafetyGatedNavigationService
 import com.wameed.vision.features.perception.DefaultObjectDetectionService
-import com.wameed.vision.features.perception.LivePerceptionPipeline
-import com.wameed.vision.features.perception.PerceptionStageServices
-import com.wameed.vision.features.perception.TemporalObjectTracker
-import com.wameed.vision.features.spatialsafety.DefaultSafetySupervisor
-import com.wameed.vision.features.spatialsafety.DefaultSpatialReasoningService
 import com.wameed.vision.features.voice.MultiTurnDialogueStateMachine
 import com.wameed.vision.features.voice.RuleBasedMultilingualIntentParser
 import com.wameed.vision.features.voice.VoiceInteractionPipeline
@@ -194,6 +189,12 @@ class WameedApplication : Application() {
         private set
     lateinit var accessibilityStateHolder: WameedAccessibilityStateHolder
         private set
+    lateinit var cameraXAdapter: CameraXSessionAdapter
+        private set
+    lateinit var offlineAsrAdapter: AndroidOfflineSpeechRecognizerAdapter
+        private set
+    internal lateinit var liveBridge: LivePipelineRuntimeBridge
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -221,17 +222,17 @@ class WameedApplication : Application() {
         resourceScheduler = scheduler
         taskCoordinator = coordinator
         speechPolicy = speech
+        val console = ExecutionSystemActivityConsole()
+        executionConsole = console
+        accessibilityStateHolder = WameedAccessibilityStateHolder(clock, console).apply {
+            projectSafetyRecord(contextStore.currentSafetyDecision())
+        }
         wirePlatformGateways(epochGuard)
         wirePersistenceFoundation()
         wireMemoryFeatures()
         wireNavigationFeature()
         wireAgentFeature()
         wireRuntimeAndSafetyPipeline()
-        val console = ExecutionSystemActivityConsole()
-        executionConsole = console
-        accessibilityStateHolder = WameedAccessibilityStateHolder(clock, console).apply {
-            projectSafetyRecord(contextStore.currentSafetyDecision())
-        }
     }
 
     private fun wirePersistenceFoundation() {
@@ -463,13 +464,22 @@ class WameedApplication : Application() {
     }
 
     private fun wirePlatformGateways(epochGuard: AndroidSessionEpochGuard) {
-        cameraSessionGateway = CameraXSessionAdapter(
+        val cam = CameraXSessionAdapter(
             context = this,
             clock = clock,
             idGenerator = idGenerator,
             bufferLeaseManager = bufferLeaseManager,
             sessionEpochGuard = epochGuard,
-        )
+            onFramePublished = { metadata ->
+                liveBridge.onCameraFramePublished(metadata, liveAwarenessCoordinator)
+            },
+        ).apply {
+            onYuvFrameListener = { planes ->
+                liveBridge.onYuvFrameExtracted(planes)
+            }
+        }
+        cameraXAdapter = cam
+        cameraSessionGateway = cam
         audioCaptureGateway = AndroidAudioCaptureAdapter(this, clock, epochGuard)
         sensorGateway = AndroidSensorGateway(this, clock)
     }
@@ -479,6 +489,8 @@ class WameedApplication : Application() {
         val residency = DefaultModelResidencyManager(clock)
         val profiler = AndroidDeviceResourceProfiler(this, clock)
         val cpuAdapter = CpuReferenceRuntimeAdapter(clock, idGenerator)
+        val liteRtAdapter = LiteRtObjectDetectorAdapter(this, clock, idGenerator, verifier)
+        val ocrAdapter = MlKitOfflineOcrAdapter(clock, { liteRtAdapter.latestStagedFrame() })
 
         modelIntegrityVerifier = verifier
         modelResidencyManager = residency
@@ -488,23 +500,45 @@ class WameedApplication : Application() {
             integrityVerifier = verifier,
             residencyManager = residency,
             resourceProfiler = profiler,
-            enginesByType = mapOf(RuntimeEngineType.CPU_REFERENCE to cpuAdapter),
+            enginesByType = mapOf(
+                RuntimeEngineType.LITERT to liteRtAdapter,
+                RuntimeEngineType.CPU_REFERENCE to cpuAdapter,
+            ),
+        )
+        wireVoicePipeline()
+        liveBridge = LivePipelineRuntimeBridge(
+            RuntimeBridgeDeps(
+                clock = clock,
+                idGenerator = idGenerator,
+                contextStore = contextStore,
+                speechPolicy = speechPolicy,
+                sensorGateway = sensorGateway,
+                deviceResourceProfiler = profiler,
+                liteRtDetector = liteRtAdapter,
+                cpuFallbackAdapter = cpuAdapter,
+                ocrAdapter = ocrAdapter,
+                ttsEngine = ttsEngine,
+                executionConsole = executionConsole,
+                accessibilityStateHolder = accessibilityStateHolder,
+            ),
         )
         liveAwarenessCoordinator = buildVerticalCoordinator()
-        wireVoicePipeline()
+        liveBridge.refreshConsoleSnapshot()
     }
 
     private fun wireVoicePipeline() {
-        val fallbackTts = OfflineTtsFallbackAdapter(clock)
-        ttsEngine = fallbackTts
+        val systemTts = AndroidSystemTtsAdapter(this, clock)
+        val systemAsr = AndroidOfflineSpeechRecognizerAdapter(this, clock, idGenerator)
+        ttsEngine = systemTts
+        offlineAsrAdapter = systemAsr
         val voicePipeline = VoiceInteractionPipeline(
             clock = clock,
             idGenerator = idGenerator,
             engines = VoicePipelineEngines(
                 audioCaptureGateway = audioCaptureGateway,
                 vadEngine = OfflineReferenceVadAdapter(idGenerator),
-                asrEngine = OfflineReferenceAsrAdapter(idGenerator),
-                ttsEngine = fallbackTts,
+                asrEngine = systemAsr,
+                ttsEngine = systemTts,
             ),
             collaborators = VoicePipelineCollaborators(
                 intentParser = RuleBasedMultilingualIntentParser(),
@@ -564,79 +598,21 @@ class WameedApplication : Application() {
             clock = clock,
             idGenerator = idGenerator,
             sessionEpochGuard = sessionEpochGuard,
-            runtimeExecutor = { input ->
-                AppResult.Success(
-                    RuntimeInferenceOutput(
-                        operationId = input.operationId,
-                        modelId = "cpu-reference-idle",
-                        executedEngine = RuntimeEngineType.CPU_REFERENCE,
-                        executedAccelerator = AcceleratorType.CPU,
-                        isDegradedFallback = false,
-                        scores = input.features,
-                    ),
-                )
-            },
+            runtimeExecutor = { input -> liveBridge.executeDetector(input) },
+            decoder = CocoAwareDetectionOutputDecoder(),
         )
-        val stages = VerticalStages(
-            perception = LivePerceptionPipeline(
-                clock = clock,
-                idGenerator = idGenerator,
-                bufferLeaseManager = bufferLeaseManager,
-                services = PerceptionStageServices(detector, TemporalObjectTracker()),
-                contextStore = contextStore,
-                eventRouter = eventRouter,
-            ),
-            spatial = DefaultSpatialReasoningService(clock, idGenerator, eventRouter),
-            safety = DefaultSafetySupervisor(clock, idGenerator, contextStore, speechPolicy, eventRouter),
-        )
+        val stages = liveBridge.buildStages(detector, bufferLeaseManager, eventRouter)
         return LiveAwarenessVerticalSliceCoordinator(
             clock = clock,
             idGenerator = idGenerator,
             taskCoordinator = taskCoordinator,
             contextStore = contextStore,
         ) { cmd: AwarenessFrameCommand, corrId ->
-            runVerticalStage(cmd, corrId, stages)
+            liveBridge.runVerticalStage(cmd, corrId, stages)
         }
     }
-
-    private fun runVerticalStage(
-        cmd: AwarenessFrameCommand,
-        corrId: com.wameed.vision.core.common.CorrelationId,
-        stages: VerticalStages,
-    ): AppResult<com.wameed.vision.core.domain.SafetyDecisionRecord> {
-        val frame = CameraFrameMetadata(
-            bufferId = cmd.bufferId,
-            sessionId = cmd.sessionId,
-            sourceSequence = cmd.sourceSequence,
-            captureTimeMonotonicMs = cmd.captureTimeMonotonicMs,
-            rotationDegrees = 0,
-            width = DEFAULT_FRAME_WIDTH,
-            height = DEFAULT_FRAME_HEIGHT,
-            pixelFormat = PixelFormatType.YUV_420_888,
-        )
-        return when (val percRes = stages.perception.processFrame(frame, corrId)) {
-            is AppResult.Failure -> percRes
-            is AppResult.Success -> when (
-                val spatialRes = stages.spatial.assess(percRes.value, sensorGateway.latestMotionSample.value)
-            ) {
-                is AppResult.Failure -> spatialRes
-                is AppResult.Success -> when (val safRes = stages.safety.evaluate(spatialRes.value, corrId)) {
-                    is AppResult.Failure -> safRes
-                    is AppResult.Success -> AppResult.Success(contextStore.currentSafetyDecision())
-                }
-            }
-        }
-    }
-
-    private data class VerticalStages(
-        val perception: LivePerceptionPipeline,
-        val spatial: DefaultSpatialReasoningService,
-        val safety: DefaultSafetySupervisor,
-    )
 
     companion object {
         private const val DEFAULT_LIVE_BUFFER_POOL_CAPACITY = 4
-        private const val DEFAULT_FRAME_WIDTH = 640
-        private const val DEFAULT_FRAME_HEIGHT = 480
     }
 }

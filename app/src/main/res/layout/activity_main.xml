@@ -4,56 +4,350 @@
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:contentDescription="@string/main_placeholder_content_description"
-    android:gravity="center"
     android:importantForAccessibility="yes"
     android:layoutDirection="locale"
-    android:orientation="vertical"
-    android:padding="24dp">
+    android:orientation="vertical">
 
-    <TextView
-        android:id="@+id/placeholderTitle"
-        android:layout_width="wrap_content"
+    <!-- Persistent Top Safety & Status Header -->
+    <LinearLayout
+        android:id="@+id/topHeaderBar"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:focusable="true"
-        android:importantForAccessibility="yes"
-        android:minHeight="48dp"
-        android:text="@string/main_placeholder_title"
-        android:textAppearance="@android:style/TextAppearance.Material.Headline"
-        android:textDirection="locale" />
+        android:background="#141418"
+        android:orientation="vertical"
+        android:paddingStart="16dp"
+        android:paddingTop="12dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="10dp">
 
-    <TextView
-        android:id="@+id/placeholderStatus"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="16dp"
-        android:accessibilityLiveRegion="polite"
-        android:focusable="true"
-        android:importantForAccessibility="yes"
-        android:minHeight="48dp"
-        android:text="@string/main_placeholder_status"
-        android:textAppearance="@android:style/TextAppearance.Material.Body1"
-        android:textDirection="locale" />
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
 
-    <Button
-        android:id="@+id/pushToTalkButton"
-        android:layout_width="wrap_content"
-        android:layout_height="wrap_content"
-        android:layout_marginTop="24dp"
-        android:contentDescription="@string/main_push_to_talk_description"
-        android:importantForAccessibility="yes"
-        android:minWidth="48dp"
-        android:minHeight="48dp"
-        android:text="@string/main_push_to_talk_button" />
+            <TextView
+                android:id="@+id/placeholderTitle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:focusable="true"
+                android:importantForAccessibility="yes"
+                android:text="@string/main_placeholder_title"
+                android:textColor="#FFFFFF"
+                android:textDirection="locale"
+                android:textSize="18sp"
+                android:textStyle="bold" />
 
-    <Button
-        android:id="@+id/stopAwarenessButton"
-        android:layout_width="wrap_content"
+            <TextView
+                android:id="@+id/safetySymbolBadge"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:background="#2A2A32"
+                android:paddingStart="8dp"
+                android:paddingTop="4dp"
+                android:paddingEnd="8dp"
+                android:paddingBottom="4dp"
+                android:text="@string/main_badge_standby"
+                android:textColor="#64D2FF"
+                android:textSize="11sp"
+                android:textStyle="bold" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/placeholderStatus"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:accessibilityLiveRegion="polite"
+            android:focusable="true"
+            android:importantForAccessibility="yes"
+            android:text="@string/main_placeholder_status"
+            android:textColor="#E5E7EB"
+            android:textDirection="locale"
+            android:textSize="13sp" />
+
+        <LinearLayout
+            android:id="@+id/permissionBanner"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="#261C12"
+            android:orientation="vertical"
+            android:padding="10dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/permissionRationaleText"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:text="@string/main_permission_rationale"
+                android:textColor="#FFD60A"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/grantPermissionsButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="6dp"
+                android:backgroundTint="#FF9F0A"
+                android:minHeight="48dp"
+                android:text="@string/main_grant_permissions_button"
+                android:textColor="#000000" />
+        </LinearLayout>
+    </LinearLayout>
+
+    <!-- 3-Screen Viewport Container -->
+    <FrameLayout
+        android:id="@+id/screenViewport"
+        android:layout_width="match_parent"
+        android:layout_height="0dp"
+        android:layout_weight="1">
+
+        <!-- Screen 1: Live Camera Preview & Bounding Boxes -->
+        <FrameLayout
+            android:id="@+id/screenLiveVision"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#000000">
+
+            <androidx.camera.view.PreviewView
+                android:id="@+id/cameraPreviewView"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <com.wameed.vision.BoundingBoxOverlayView
+                android:id="@+id/boundingBoxOverlay"
+                android:layout_width="match_parent"
+                android:layout_height="match_parent" />
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_gravity="bottom"
+                android:background="#990A0A0C"
+                android:gravity="center_vertical"
+                android:orientation="horizontal"
+                android:padding="10dp">
+
+                <TextView
+                    android:id="@+id/liveDetectionCounter"
+                    android:layout_width="0dp"
+                    android:layout_height="wrap_content"
+                    android:layout_weight="1"
+                    android:text="@string/main_live_detection_standby"
+                    android:textColor="#B8BAC4"
+                    android:textSize="12sp" />
+
+                <Button
+                    android:id="@+id/readTextOcrButton"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:backgroundTint="#22222A"
+                    android:contentDescription="@string/main_read_ocr_description"
+                    android:minHeight="48dp"
+                    android:text="@string/main_read_ocr_button"
+                    android:textColor="#FFFFFF"
+                    android:textSize="12sp" />
+            </LinearLayout>
+        </FrameLayout>
+
+        <!-- Screen 2: OLED Pure-Black Battery Saver -->
+        <LinearLayout
+            android:id="@+id/screenOledBlack"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#000000"
+            android:gravity="center"
+            android:orientation="vertical"
+            android:padding="24dp"
+            android:visibility="gone">
+
+            <TextView
+                android:id="@+id/oledStatusHint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:gravity="center"
+                android:text="@string/main_oled_hint"
+                android:textColor="#5E5E66"
+                android:textDirection="locale"
+                android:textSize="14sp" />
+
+            <Button
+                android:id="@+id/restoreCameraFromOledButton"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="24dp"
+                android:backgroundTint="#121215"
+                android:minWidth="48dp"
+                android:minHeight="48dp"
+                android:text="@string/main_tab_live_vision"
+                android:textColor="#8E8E98" />
+        </LinearLayout>
+
+        <!-- Screen 3: Execution & System Activity Console -->
+        <ScrollView
+            android:id="@+id/screenSystemConsole"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="#0A0A0C"
+            android:padding="14dp"
+            android:visibility="gone">
+
+            <LinearLayout
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <TextView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:text="@string/main_console_header"
+                    android:textColor="#FFFFFF"
+                    android:textSize="16sp"
+                    android:textStyle="bold" />
+
+                <TextView
+                    android:id="@+id/consoleMemoryAndThermalText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="#141418"
+                    android:fontFamily="monospace"
+                    android:padding="12dp"
+                    android:text="@string/main_console_memory_default"
+                    android:textColor="#64D2FF"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/consoleModelAndSafetyText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="#141418"
+                    android:fontFamily="monospace"
+                    android:padding="12dp"
+                    android:text="@string/main_console_model_default"
+                    android:textColor="#E5E7EB"
+                    android:textSize="12sp" />
+
+                <TextView
+                    android:id="@+id/consoleActivityLogText"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="10dp"
+                    android:background="#141418"
+                    android:fontFamily="monospace"
+                    android:padding="12dp"
+                    android:text="@string/main_console_log_default"
+                    android:textColor="#B8BAC4"
+                    android:textSize="11sp" />
+            </LinearLayout>
+        </ScrollView>
+    </FrameLayout>
+
+    <!-- Persistent Bottom Accessible Action & Tab Bar -->
+    <LinearLayout
+        android:id="@+id/bottomControlsContainer"
+        android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:layout_marginTop="12dp"
-        android:contentDescription="@string/main_stop_awareness_description"
-        android:importantForAccessibility="yes"
-        android:minWidth="48dp"
-        android:minHeight="48dp"
-        android:text="@string/main_stop_awareness_button" />
+        android:background="#141418"
+        android:orientation="vertical"
+        android:padding="10dp">
+
+        <LinearLayout
+            style="?android:attr/buttonBarStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/startAwarenessButton"
+                style="?android:attr/buttonBarButtonStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1"
+                android:backgroundTint="#30D158"
+                android:contentDescription="@string/main_start_awareness_description"
+                android:minHeight="48dp"
+                android:text="@string/main_start_awareness_button"
+                android:textColor="#000000"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/pushToTalkButton"
+                style="?android:attr/buttonBarButtonStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="6dp"
+                android:layout_weight="1.3"
+                android:backgroundTint="#0A84FF"
+                android:contentDescription="@string/main_push_to_talk_description"
+                android:minHeight="48dp"
+                android:text="@string/main_push_to_talk_button"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+
+            <Button
+                android:id="@+id/stopAwarenessButton"
+                style="?android:attr/buttonBarButtonStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:backgroundTint="#FF453A"
+                android:contentDescription="@string/main_stop_awareness_description"
+                android:minHeight="48dp"
+                android:text="@string/main_stop_awareness_button"
+                android:textColor="#FFFFFF"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            style="?android:attr/buttonBarStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="6dp"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/tabLiveVisionButton"
+                style="?android:attr/buttonBarButtonStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:backgroundTint="#2A2A32"
+                android:minHeight="48dp"
+                android:text="@string/main_tab_live_vision"
+                android:textColor="#FFFFFF"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/tabOledBlackButton"
+                style="?android:attr/buttonBarButtonStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_marginEnd="4dp"
+                android:layout_weight="1"
+                android:backgroundTint="#1E1E24"
+                android:minHeight="48dp"
+                android:text="@string/main_tab_oled_black"
+                android:textColor="#E5E7EB"
+                android:textSize="11sp" />
+
+            <Button
+                android:id="@+id/tabConsoleButton"
+                style="?android:attr/buttonBarButtonStyle"
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:backgroundTint="#1E1E24"
+                android:minHeight="48dp"
+                android:text="@string/main_tab_system_console"
+                android:textColor="#E5E7EB"
+                android:textSize="11sp" />
+        </LinearLayout>
+    </LinearLayout>
 
 </LinearLayout>

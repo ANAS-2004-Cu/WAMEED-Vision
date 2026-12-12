@@ -69,7 +69,6 @@ class ArchitectureGuardrailTest {
         val aiRuntimeDir = moduleDir(":adapters:ai-runtime")
         val forbiddenAiTokens = listOf(
             "onnxruntime",
-            "litert",
             "sherpa-onnx",
             "sqlcipher",
             "androidx.room",
@@ -265,34 +264,53 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
-    fun `android manifests do not declare INTERNET permission`() {
-        val manifestPaths = listOf(
-            "app/src/main/AndroidManifest.xml",
+    fun `android manifests do not grant INTERNET permission and gitignore excludes model binaries`() {
+        val gitignore = File(repoRoot, ".gitignore").readText()
+        assertTrue(gitignore.contains(".gradle/wameed-models/"), ".gitignore must exclude .gradle/wameed-models/")
+        assertTrue(
+            gitignore.contains("app/src/main/assets/models/"),
+            ".gitignore must exclude app/src/main/assets/models/",
+        )
+
+        val libraryManifestPaths = listOf(
             "presentation/src/main/AndroidManifest.xml",
             "adapters/android/src/main/AndroidManifest.xml",
             "adapters/ai-runtime/src/main/AndroidManifest.xml",
             "adapters/persistence/src/main/AndroidManifest.xml",
         )
-        for (manifestPath in manifestPaths) {
+        for (manifestPath in libraryManifestPaths) {
             val manifestFile = File(repoRoot, manifestPath)
             assertTrue(manifestFile.exists(), "$manifestPath must exist")
-
-            val rawText = manifestFile.readText()
             assertFalse(
-                rawText.contains("android.permission.INTERNET"),
+                manifestFile.readText().contains("android.permission.INTERNET"),
                 "$manifestPath must NOT declare android.permission.INTERNET",
             )
+        }
 
-            val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(manifestFile)
-            val permissions = document.getElementsByTagName("uses-permission")
-            for (i in 0 until permissions.length) {
-                val attrs = permissions.item(i).attributes
-                val name = attrs?.getNamedItem("android:name")?.nodeValue
-                assertFalse(
-                    name == "android.permission.INTERNET",
-                    "$manifestPath uses-permission must not contain android.permission.INTERNET",
+        val appManifestFile = File(repoRoot, "app/src/main/AndroidManifest.xml")
+        assertTrue(appManifestFile.exists(), "app/src/main/AndroidManifest.xml must exist")
+        val document = DocumentBuilderFactory.newInstance().newDocumentBuilder().parse(appManifestFile)
+        val permissions = document.getElementsByTagName("uses-permission")
+        for (i in 0 until permissions.length) {
+            val attrs = permissions.item(i).attributes
+            val name = attrs?.getNamedItem("android:name")?.nodeValue
+            if (name == "android.permission.INTERNET") {
+                val nodeAction = attrs.getNamedItem("tools:node")?.nodeValue
+                assertEquals(
+                    "remove",
+                    nodeAction,
+                    "app/src/main/AndroidManifest.xml may only reference INTERNET with tools:node=\"remove\"",
                 )
             }
+        }
+
+        val mergedRelPath = "app/build/intermediates/merged_manifests/debug/processDebugManifest/AndroidManifest.xml"
+        val mergedManifest = File(repoRoot, mergedRelPath)
+        if (mergedManifest.exists()) {
+            assertFalse(
+                mergedManifest.readText().contains("android.permission.INTERNET"),
+                "Merged APK manifest must strip android.permission.INTERNET completely",
+            )
         }
     }
 

@@ -81,11 +81,56 @@ class PresentationAccessibilityTest {
         assertEquals(ExecutionSystemActivityConsole.REDACTED_MARKER, logged.uncertaintyWarnings.single())
     }
 
+    @Test
+    fun `three screen tabs voice switching permissions and console telemetry work deterministically`() {
+        val clock = FakeClock(initialMonotonicMs = T_START)
+        val holder = WameedAccessibilityStateHolder(clock)
+
+        assertEquals(ActiveScreenTab.LIVE_VISION, holder.uiState.value.activeTab)
+        assertFalse(holder.uiState.value.isPreviewSuppressedForBattery)
+
+        val matchedOled = holder.handleVoiceScreenSwitchCommand("ممكن وضع توفير البطارية شاشة سوداء")
+        assertEquals(ActiveScreenTab.OLED_BLACK_SAVER, matchedOled)
+        assertTrue(holder.uiState.value.isPreviewSuppressedForBattery)
+        assertEquals(InteractionSurfaceMode.AUDIO_FIRST, holder.uiState.value.mode)
+
+        val matchedConsole = holder.handleVoiceScreenSwitchCommand("وحدة التحكم")
+        assertEquals(ActiveScreenTab.SYSTEM_CONSOLE, matchedConsole)
+        assertFalse(holder.uiState.value.isPreviewSuppressedForBattery)
+
+        val matchedCam = holder.handleVoiceScreenSwitchCommand("إظهار الكاميرا")
+        assertEquals(ActiveScreenTab.LIVE_VISION, matchedCam)
+
+        holder.updatePermissionStatus(granted = true)
+        assertTrue(holder.uiState.value.permissionsGranted)
+
+        holder.updateLiveDetections(
+            listOf(
+                DetectedBoxUiModel(
+                    label = "person",
+                    confidencePercent = CONF_PCT,
+                    leftNormalized = BOX_MIN,
+                    topNormalized = BOX_MIN,
+                    rightNormalized = BOX_MAX,
+                    bottomNormalized = BOX_MAX,
+                    directionLabel = "AHEAD",
+                    proximityLabel = "NEAR",
+                    isCriticalHazard = true,
+                ),
+            ),
+        )
+        assertEquals(1, holder.uiState.value.detectedBoxes.size)
+        assertTrue(holder.uiState.value.consoleTelemetry.latestDetectionsSummary.contains("person"))
+    }
+
     companion object {
         private const val T_START = 1_000L
         private const val T_END = 4_000L
         private const val OVER_MAX_RATE = 4.5f
         private const val EXPECTED_MAX_RATE = 2.0f
         private const val RATE_DELTA = 0.001f
+        private const val CONF_PCT = 88
+        private const val BOX_MIN = 0.2f
+        private const val BOX_MAX = 0.7f
     }
 }

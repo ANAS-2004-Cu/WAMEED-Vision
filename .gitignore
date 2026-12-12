@@ -1,8 +1,12 @@
 # Gradle & Kotlin
 .gradle/
+.gradle/wameed-models/
 .kotlin/
 build/
 **/build/
+
+# Bundled on-device ML models (provisioned at build time, excluded from Git)
+app/src/main/assets/models/
 
 # Local environment configuration (must NEVER be committed)
 local.properties

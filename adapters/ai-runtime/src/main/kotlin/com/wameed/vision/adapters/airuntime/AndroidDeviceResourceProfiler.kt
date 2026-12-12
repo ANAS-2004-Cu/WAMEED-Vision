@@ -102,8 +102,16 @@ internal class SystemResourceProbeBackend(
         val javaHeapMb = ((Runtime.getRuntime().totalMemory() - Runtime.getRuntime().freeMemory()) / BYTES_PER_MB)
             .toInt()
             .coerceAtLeast(0)
-        val nativeHeapMb = (Debug.getNativeHeapAllocatedSize() / BYTES_PER_MB).toInt().coerceAtLeast(0)
-        val graphicsKb = memInfo.getMemoryStat("summary.graphics")?.toIntOrNull() ?: 0
+        val nativeHeapMb = try {
+            (Debug.getNativeHeapAllocatedSize() / BYTES_PER_MB).toInt().coerceAtLeast(0)
+        } catch (_: NoSuchMethodError) {
+            0
+        }
+        val graphicsKb = try {
+            memInfo.getMemoryStat("summary.graphics")?.toIntOrNull() ?: 0
+        } catch (_: NoSuchMethodError) {
+            0
+        }
         val graphicsMb = (graphicsKb / KB_PER_MB).coerceAtLeast(0)
         val rssMb = (pssMb + graphicsMb).coerceAtLeast(pssMb)
         return RawMemoryReadings(

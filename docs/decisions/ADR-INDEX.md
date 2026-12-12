@@ -18,3 +18,4 @@
 | `ADR-014` | Privacy isolation, explicit revocable consent, closed-set matching, and coordinated multi-store deletion (`DELETION_INCOMPLETE` on partial failure) for People Memory | `Approved` | [`ADR-014-people-memory-privacy-and-deletion.md`](ADR-014-people-memory-privacy-and-deletion.md) |
 | `ADR-015` | Verified WP-01 Toolchain Lock & Initial 6-Module Gradle Foundation | `Approved` | [`ADR-015-wp01-toolchain-and-initial-module-layout.md`](ADR-015-wp01-toolchain-and-initial-module-layout.md) |
 | `ADR-016` | Final 16-Module Gradle Architecture Layout | `Approved` | [`ADR-016-final-16-module-gradle-layout.md`](ADR-016-final-16-module-gradle-layout.md) |
+| `ADR-017` | Build-Time SHA-256 Model Provisioning, Real On-Device Runtimes, and 3-Screen OLED Dark UI | `Approved` | [`ADR-017-build-time-model-bundling-and-oled-dark-ui.md`](ADR-017-build-time-model-bundling-and-oled-dark-ui.md) |

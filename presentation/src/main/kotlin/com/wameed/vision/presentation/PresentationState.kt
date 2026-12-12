@@ -22,6 +22,49 @@ enum class InteractionSurfaceMode {
 }
 
 /**
+ * Interactive 3-screen OLED-dark surface tabs (`WP-11`).
+ */
+enum class ActiveScreenTab {
+    LIVE_VISION,
+    OLED_BLACK_SAVER,
+    SYSTEM_CONSOLE,
+}
+
+/**
+ * Render-ready bounding box projection for Screen 1 live camera overlay.
+ */
+data class DetectedBoxUiModel(
+    val label: String,
+    val confidencePercent: Int,
+    val leftNormalized: Float,
+    val topNormalized: Float,
+    val rightNormalized: Float,
+    val bottomNormalized: Float,
+    val directionLabel: String,
+    val proximityLabel: String,
+    val isCriticalHazard: Boolean,
+)
+
+/**
+ * Operational telemetry rendered on Screen 3 (`Execution & System Activity Console`),
+ * strictly excluding hidden Chain-of-Thought and raw PII (`Phase 2`, Sec. 12).
+ */
+data class SystemConsoleTelemetry(
+    val processPssMb: Int = 0,
+    val memoryTargetMb: Int = 800,
+    val memoryCeilingMb: Int = 1024,
+    val thermalStateName: String = "NOMINAL",
+    val activeModelId: String = "perception.detector.efficientdet_lite0",
+    val activeModelEngine: String = "CPU_REFERENCE",
+    val modelChecksumVerified: Boolean = false,
+    val modelSha256Short: String = "UNVERIFIED",
+    val latestSafetyReasonCodes: List<String> = emptyList(),
+    val latestDetectionsSummary: String = "Awaiting frames",
+    val ttsAvailabilityName: String = "DEGRADED_NO_EGYPTIAN_OFFLINE_VOICE",
+    val lastAgentActionSummary: String = "Idle",
+)
+
+/**
  * Accessibility-ready safety/uncertainty banner projection using symbol tags, text, and posture
  * rather than color alone, strictly never containing an `isSafe` boolean (`Phase 2`, Sec. 12).
  */
@@ -110,6 +153,10 @@ class ExecutionSystemActivityConsole(
  */
 data class AccessibilityUiState(
     val mode: InteractionSurfaceMode = InteractionSurfaceMode.AUDIO_FIRST,
+    val activeTab: ActiveScreenTab = ActiveScreenTab.LIVE_VISION,
+    val isPreviewSuppressedForBattery: Boolean = false,
+    val permissionsGranted: Boolean = false,
+    val permissionRationaleMessage: String? = null,
     val isRtlLayout: Boolean = true,
     val speechRateMultiplier: Float = 1.0f,
     val activeAwarenessRunning: Boolean = false,
@@ -119,6 +166,9 @@ data class AccessibilityUiState(
         headline = "Awareness standby; environment unassessed.",
         symbolTag = "STANDBY_UNCERTAIN",
     ),
+    val detectedBoxes: List<DetectedBoxUiModel> = emptyList(),
+    val consoleTelemetry: SystemConsoleTelemetry = SystemConsoleTelemetry(),
+    val recentConsoleEntries: List<ExecutionActivityConsoleEntry> = emptyList(),
     val latestTalkBackAnnouncement: String? = null,
 )
 
@@ -206,12 +256,111 @@ class WameedAccessibilityStateHolder(
         )
         _uiState.value = _uiState.value.copy(
             alertBanner = banner,
+            recentConsoleEntries = console.snapshot().takeLast(MAX_CONSOLE_RENDER_ITEMS),
             latestTalkBackAnnouncement = headline,
+        )
+    }
+
+    fun selectScreenTab(tab: ActiveScreenTab) {
+        val nextMode = when (tab) {
+            ActiveScreenTab.LIVE_VISION -> InteractionSurfaceMode.VISUAL_AUDIO
+            ActiveScreenTab.OLED_BLACK_SAVER -> InteractionSurfaceMode.AUDIO_FIRST
+            ActiveScreenTab.SYSTEM_CONSOLE -> InteractionSurfaceMode.DEMO_DIAGNOSTIC
+        }
+        val announcement = when (tab) {
+            ActiveScreenTab.LIVE_VISION -> "Live Vision preview screen active"
+            ActiveScreenTab.OLED_BLACK_SAVER -> "OLED pure-black battery saver active; safety listening continues"
+            ActiveScreenTab.SYSTEM_CONSOLE -> "Execution and System Activity Console active"
+        }
+        _uiState.value = _uiState.value.copy(
+            activeTab = tab,
+            mode = nextMode,
+            isPreviewSuppressedForBattery = tab == ActiveScreenTab.OLED_BLACK_SAVER,
+            recentConsoleEntries = console.snapshot().takeLast(MAX_CONSOLE_RENDER_ITEMS),
+            latestTalkBackAnnouncement = announcement,
+        )
+        console.record(
+            ExecutionActivityConsoleEntry(
+                correlationId = CorrelationId("ui-tab-${clock.monotonicMillis()}"),
+                taskLabel = "SwitchTab:${tab.name}",
+                toolId = "presentation.tab_switcher",
+                dataSource = "ui_surface",
+                status = ExecutionStatus.COMPLETED,
+                uncertaintyWarnings = emptyList(),
+                occurredAtMonotonicMs = clock.monotonicMillis(),
+            ),
+        )
+    }
+
+    fun handleVoiceScreenSwitchCommand(transcript: String): ActiveScreenTab? {
+        val normalized = transcript.trim().lowercase()
+        val matched = when {
+            OLED_SWITCH_PHRASES.any { it in normalized } -> ActiveScreenTab.OLED_BLACK_SAVER
+            CAMERA_SWITCH_PHRASES.any { it in normalized } -> ActiveScreenTab.LIVE_VISION
+            CONSOLE_SWITCH_PHRASES.any { it in normalized } -> ActiveScreenTab.SYSTEM_CONSOLE
+            else -> null
+        }
+        if (matched != null) {
+            selectScreenTab(matched)
+        }
+        return matched
+    }
+
+    fun updateLiveDetections(boxes: List<DetectedBoxUiModel>) {
+        val summary = if (boxes.isEmpty()) {
+            "No objects detected in current valid region"
+        } else {
+            boxes.joinToString(", ") { "${it.label}(${it.confidencePercent}% ${it.directionLabel})" }
+        }
+        _uiState.value = _uiState.value.copy(
+            detectedBoxes = boxes,
+            consoleTelemetry = _uiState.value.consoleTelemetry.copy(latestDetectionsSummary = summary),
+        )
+    }
+
+    fun updatePermissionStatus(granted: Boolean, rationaleMessage: String? = null) {
+        val announcement = if (granted) {
+            "Camera and microphone permissions ready"
+        } else {
+            rationaleMessage ?: "Camera permission needed for Active Awareness"
+        }
+        _uiState.value = _uiState.value.copy(
+            permissionsGranted = granted,
+            permissionRationaleMessage = if (granted) null else rationaleMessage,
+            latestTalkBackAnnouncement = announcement,
+        )
+    }
+
+    fun updateConsoleTelemetry(telemetry: SystemConsoleTelemetry) {
+        _uiState.value = _uiState.value.copy(
+            consoleTelemetry = telemetry,
+            recentConsoleEntries = console.snapshot().takeLast(MAX_CONSOLE_RENDER_ITEMS),
         )
     }
 
     companion object {
         private const val MIN_SPEECH_RATE = 0.5f
         private const val MAX_SPEECH_RATE = 2.0f
+        private const val MAX_CONSOLE_RENDER_ITEMS = 12
+        private val OLED_SWITCH_PHRASES = listOf(
+            "وضع توفير البطارية",
+            "شاشة سوداء",
+            "توفير البطارية",
+            "black mode",
+            "oled black",
+            "battery saver",
+        )
+        private val CAMERA_SWITCH_PHRASES = listOf(
+            "إظهار الكاميرا",
+            "شاشة الكاميرا",
+            "show camera",
+            "live camera",
+        )
+        private val CONSOLE_SWITCH_PHRASES = listOf(
+            "وحدة التحكم",
+            "النظام",
+            "system console",
+            "diagnostics",
+        )
     }
 }

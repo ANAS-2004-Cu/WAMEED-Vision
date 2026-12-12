@@ -9,7 +9,9 @@ import android.os.Build
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
 import androidx.camera.core.ImageProxy
+import androidx.camera.core.Preview
 import androidx.camera.lifecycle.ProcessCameraProvider
+import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
 import androidx.lifecycle.LifecycleOwner
 import com.wameed.vision.core.common.AppResult
@@ -59,7 +61,43 @@ internal interface CameraXAnalysisBinder {
         onImageProxy: (ImageProxy) -> Unit,
     ): AppResult<Unit>
 
+    fun setLifecycleOwner(owner: LifecycleOwner?) = Unit
+
+    fun attachPreview(previewView: PreviewView) = Unit
+
+    fun detachPreview() = Unit
+
     fun unbindAll()
+}
+
+/**
+ * Geometry and plane-stride metadata for [ExtractedYuvPlaneData].
+ */
+data class ExtractedYuvGeometry(
+    val width: Int,
+    val height: Int,
+    val rotationDegrees: Int,
+    val yRowStride: Int,
+    val uvRowStride: Int,
+    val uvPixelStride: Int,
+)
+
+/**
+ * Primitive `YUV_420_888` snapshot copied before [ImageProxy.close] (`ADR-005`).
+ */
+class ExtractedYuvPlaneData(
+    val bufferId: BufferId,
+    val geometry: ExtractedYuvGeometry,
+    val yBytes: ByteArray,
+    val uBytes: ByteArray,
+    val vBytes: ByteArray,
+) {
+    val width: Int get() = geometry.width
+    val height: Int get() = geometry.height
+    val rotationDegrees: Int get() = geometry.rotationDegrees
+    val yRowStride: Int get() = geometry.yRowStride
+    val uvRowStride: Int get() = geometry.uvRowStride
+    val uvPixelStride: Int get() = geometry.uvPixelStride
 }
 
 internal class AndroidCamera2CapabilityProbe(
@@ -135,16 +173,63 @@ internal class AndroidCamera2CapabilityProbe(
 
 internal class DefaultCameraXAnalysisBinder(
     context: Context,
-    private val lifecycleOwnerProvider: () -> LifecycleOwner? = { null },
+    lifecycleOwnerProvider: () -> LifecycleOwner? = { null },
 ) : CameraXAnalysisBinder {
     private val appContext = context.applicationContext
     private var analysisExecutor: ExecutorService? = null
+    @Volatile
+    private var currentOwner: LifecycleOwner? = lifecycleOwnerProvider()
+    @Volatile
+    private var previewUseCase: Preview? = null
+    @Volatile
+    private var analysisUseCase: ImageAnalysis? = null
+    @Volatile
+    private var previewSurfaceProvider: Preview.SurfaceProvider? = null
+
+    override fun setLifecycleOwner(owner: LifecycleOwner?) {
+        currentOwner = owner
+    }
+
+    override fun attachPreview(previewView: PreviewView) {
+        previewSurfaceProvider = previewView.surfaceProvider
+        val owner = currentOwner ?: return
+        val providerFuture = ProcessCameraProvider.getInstance(appContext)
+        providerFuture.addListener(
+            {
+                runCatching {
+                    val provider = providerFuture.get()
+                    val preview = previewUseCase ?: Preview.Builder().build().also { previewUseCase = it }
+                    preview.surfaceProvider = previewSurfaceProvider
+                    if (!provider.isBound(preview)) {
+                        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, preview)
+                    }
+                }
+            },
+            ContextCompat.getMainExecutor(appContext),
+        )
+    }
+
+    override fun detachPreview() {
+        previewSurfaceProvider = null
+        val existingPreview = previewUseCase ?: return
+        existingPreview.surfaceProvider = null
+        val providerFuture = ProcessCameraProvider.getInstance(appContext)
+        providerFuture.addListener(
+            {
+                runCatching {
+                    val provider = providerFuture.get()
+                    provider.unbind(existingPreview)
+                }
+            },
+            ContextCompat.getMainExecutor(appContext),
+        )
+    }
 
     override fun bindAnalysis(
         preferredFormat: PixelFormatType,
         onImageProxy: (ImageProxy) -> Unit,
     ): AppResult<Unit> {
-        val owner = lifecycleOwnerProvider() ?: return AppResult.Success(Unit)
+        val owner = currentOwner ?: return AppResult.Success(Unit)
         val executor = analysisExecutor ?: Executors.newSingleThreadExecutor().also { analysisExecutor = it }
         val outputFormat = if (preferredFormat == PixelFormatType.PRIVATE_HARDWARE_BUFFER &&
             Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q
@@ -155,23 +240,42 @@ internal class DefaultCameraXAnalysisBinder(
         }
 
         val providerFuture = ProcessCameraProvider.getInstance(appContext)
-        val provider = providerFuture.get()
-        val analysis = ImageAnalysis.Builder()
-            .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
-            .setOutputImageFormat(outputFormat)
-            .build()
-        analysis.setAnalyzer(executor) { imageProxy -> onImageProxy(imageProxy) }
-        provider.unbindAll()
-        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, analysis)
+        providerFuture.addListener(
+            {
+                runCatching {
+                    val provider = providerFuture.get()
+                    val analysis = ImageAnalysis.Builder()
+                        .setBackpressureStrategy(ImageAnalysis.STRATEGY_KEEP_ONLY_LATEST)
+                        .setOutputImageFormat(outputFormat)
+                        .build()
+                    analysis.setAnalyzer(executor) { imageProxy -> onImageProxy(imageProxy) }
+                    analysisUseCase = analysis
+                    provider.unbindAll()
+                    val activeSurface = previewSurfaceProvider
+                    if (activeSurface != null) {
+                        val preview = Preview.Builder().build().also {
+                            it.surfaceProvider = activeSurface
+                            previewUseCase = it
+                        }
+                        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, analysis, preview)
+                    } else {
+                        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, analysis)
+                    }
+                }
+            },
+            ContextCompat.getMainExecutor(appContext),
+        )
         return AppResult.Success(Unit)
     }
 
     override fun unbindAll() {
         runCatching {
-            if (lifecycleOwnerProvider() != null) {
+            if (currentOwner != null) {
                 ProcessCameraProvider.getInstance(appContext).get().unbindAll()
             }
         }
+        analysisUseCase = null
+        previewUseCase = null
         analysisExecutor?.shutdown()
         analysisExecutor = null
     }
@@ -183,6 +287,7 @@ internal data class CameraAdapterConfig(
     val permissionChecker: () -> Boolean,
     val frameTtlMs: Long = CameraXSessionAdapter.DEFAULT_FRAME_TTL_MS,
     val onFramePublished: (CameraFrameMetadata) -> Unit = {},
+    val onYuvFrameExtracted: ((ExtractedYuvPlaneData) -> Unit)? = null,
 )
 
 internal data class RawFrameSpec(
@@ -206,6 +311,8 @@ class CameraXSessionAdapter internal constructor(
     private val sessionEpochGuard: AndroidSessionEpochGuard,
     private val config: CameraAdapterConfig,
 ) : CameraSessionGateway {
+
+    var onYuvFrameListener: ((ExtractedYuvPlaneData) -> Unit)? = null
 
     constructor(
         context: Context,
@@ -377,26 +484,82 @@ class CameraXSessionAdapter internal constructor(
         return result
     }
 
+    fun attachPreview(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
+        config.cameraBinder.setLifecycleOwner(lifecycleOwner)
+        config.cameraBinder.attachPreview(previewView)
+    }
+
+    fun detachPreview() {
+        config.cameraBinder.detachPreview()
+    }
+
     internal fun handleIncomingImageProxy(imageProxy: ImageProxy) {
         val format = if (imageProxy.format == android.graphics.ImageFormat.YUV_420_888) {
             PixelFormatType.YUV_420_888
         } else {
             activeFormat
         }
-        ingestFrame(
-            frame = RawFrameSpec(
-                width = imageProxy.width,
-                height = imageProxy.height,
-                rotationDegrees = imageProxy.imageInfo.rotationDegrees,
-                pixelFormat = format,
-                byteSize = estimateByteSize(imageProxy.width, imageProxy.height, format),
-            ),
+        val frameSpec = RawFrameSpec(
+            width = imageProxy.width,
+            height = imageProxy.height,
+            rotationDegrees = imageProxy.imageInfo.rotationDegrees,
+            pixelFormat = format,
+            byteSize = estimateByteSize(imageProxy.width, imageProxy.height, format),
+        )
+        val extractor = onYuvFrameListener ?: config.onYuvFrameExtracted
+        val capturedPlanes = if (extractor != null && format == PixelFormatType.YUV_420_888 &&
+            imageProxy.planes.size >= YUV_PLANE_COUNT
+        ) {
+            Triple(
+                copyPlaneBytes(imageProxy.planes[0].buffer),
+                copyPlaneBytes(imageProxy.planes[1].buffer),
+                copyPlaneBytes(imageProxy.planes[2].buffer),
+            ) to Triple(
+                imageProxy.planes[0].rowStride,
+                imageProxy.planes[1].rowStride,
+                imageProxy.planes[1].pixelStride,
+            )
+        } else {
+            null
+        }
+        val res = ingestFrameWithHook(
+            frame = frameSpec,
+            onBeforePublish = { bufferId ->
+                if (extractor != null && capturedPlanes != null) {
+                    val (planes, strides) = capturedPlanes
+                    extractor(
+                        ExtractedYuvPlaneData(
+                            bufferId = bufferId,
+                            geometry = ExtractedYuvGeometry(
+                                width = frameSpec.width,
+                                height = frameSpec.height,
+                                rotationDegrees = frameSpec.rotationDegrees,
+                                yRowStride = strides.first,
+                                uvRowStride = strides.second,
+                                uvPixelStride = strides.third,
+                            ),
+                            yBytes = planes.first,
+                            uBytes = planes.second,
+                            vBytes = planes.third,
+                        ),
+                    )
+                }
+            },
             closeAction = { imageProxy.close() },
         )
+        if (res is AppResult.Failure) {
+            return
+        }
     }
 
     internal fun ingestFrame(
         frame: RawFrameSpec,
+        closeAction: () -> Unit,
+    ): AppResult<CameraFrameMetadata> = ingestFrameWithHook(frame, null, closeAction)
+
+    private fun ingestFrameWithHook(
+        frame: RawFrameSpec,
+        onBeforePublish: ((BufferId) -> Unit)?,
         closeAction: () -> Unit,
     ): AppResult<CameraFrameMetadata> {
         val handle = CloseOnceHandle(closeAction)
@@ -431,7 +594,7 @@ class CameraXSessionAdapter internal constructor(
                 handle.closeOnce()
                 allocResult
             }
-            else -> publishAllocatedFrame(descriptor!!, frame, handle)
+            else -> publishAllocatedFrame(descriptor!!, frame, handle, onBeforePublish)
         }
     }
 
@@ -439,6 +602,7 @@ class CameraXSessionAdapter internal constructor(
         descriptor: BufferDescriptor,
         frame: RawFrameSpec,
         handle: CloseOnceHandle,
+        onBeforePublish: ((BufferId) -> Unit)? = null,
     ): AppResult<CameraFrameMetadata> {
         closeHandles[descriptor.bufferId] = handle
         sessionEpochGuard.registerHandle(descriptor.sessionId, descriptor.bufferId)
@@ -460,6 +624,7 @@ class CameraXSessionAdapter internal constructor(
             pixelFormat = frame.pixelFormat,
             coordinateFrame = CoordinateFrame.IMAGE_FRAME,
         )
+        onBeforePublish?.invoke(descriptor.bufferId)
         config.onFramePublished(metadata)
         return AppResult.Success(metadata)
     }
@@ -469,17 +634,27 @@ class CameraXSessionAdapter internal constructor(
         closeHandles.remove(bufferId)?.closeOnce()
     }
 
-    private fun estimateByteSize(width: Int, height: Int, format: PixelFormatType): Long = when (format) {
-        PixelFormatType.YUV_420_888 -> (width.toLong() * height.toLong() * YUV_BYTES_NUMERATOR) / YUV_BYTES_DENOMINATOR
-        else -> width.toLong() * height.toLong() * RGBA_BYTES_PER_PIXEL
-    }
-
     companion object {
         const val DEFAULT_FRAME_TTL_MS = 250L
-        private const val YUV_BYTES_NUMERATOR = 3L
-        private const val YUV_BYTES_DENOMINATOR = 2L
-        private const val RGBA_BYTES_PER_PIXEL = 4L
+        private const val YUV_PLANE_COUNT = 3
     }
+}
+
+private const val YUV_BYTES_NUMERATOR = 3L
+private const val YUV_BYTES_DENOMINATOR = 2L
+private const val RGBA_BYTES_PER_PIXEL = 4L
+
+private fun estimateByteSize(width: Int, height: Int, format: PixelFormatType): Long = when (format) {
+    PixelFormatType.YUV_420_888 -> (width.toLong() * height.toLong() * YUV_BYTES_NUMERATOR) / YUV_BYTES_DENOMINATOR
+    else -> width.toLong() * height.toLong() * RGBA_BYTES_PER_PIXEL
+}
+
+private fun copyPlaneBytes(buffer: java.nio.ByteBuffer): ByteArray {
+    val dup = buffer.duplicate()
+    dup.rewind()
+    val bytes = ByteArray(dup.remaining())
+    dup.get(bytes)
+    return bytes
 }
 
 private fun cameraError(code: String, category: ErrorCategory, nowMs: Long): DomainError = DomainError(

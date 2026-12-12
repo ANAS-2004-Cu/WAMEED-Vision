@@ -6,8 +6,8 @@ This catalog documents every finalized Gradle module, its package ownership, cor
 
 | Layer | Gradle Module | Plugin Convention | Primary Responsibility |
 |---|---|---|---|
-| **Shell** | `:app` | `wameed.android.application` | Composition root (`WameedApplication`), TalkBack `MainActivity`, offline manifest (zero `INTERNET`). |
-| **UI** | `:presentation` | `wameed.android.library` | Interaction modes (`AUDIO_FIRST`, `VISUAL_AUDIO`, `TOUCH_ASSISTED`, `DEMO_DIAGNOSTIC`), RTL/LTR state, `ExecutionSystemActivityConsole`. |
+| **Shell** | `:app` | `wameed.android.application` | Composition root (`WameedApplication`), `LivePipelineRuntimeBridge`, 3-screen OLED dark `MainActivity` + `BoundingBoxOverlayView`, build-time `provisionOfflineModels` (`SHA-256`), merged manifest `INTERNET` removal (`tools:node="remove"`). |
+| **UI** | `:presentation` | `wameed.android.library` | Interaction modes & 3-screen tabs (`LIVE_VISION`, `OLED_BLACK_SAVER`, `SYSTEM_CONSOLE`), `DetectedBoxUiModel`, `SystemConsoleTelemetry`, voice tab switching, RTL/LTR state, `ExecutionSystemActivityConsole`. |
 | **Core** | `:core:common` | `wameed.kotlin.jvm` | Dual `Clock`, typed IDs, `AppResult`, `DomainError`, `SafetyDecisionState`, `DepthEstimateType`, `PriorityClass`. |
 | **Core** | `:core:contracts` | `wameed.kotlin.jvm` | `EventEnvelope`, `EventSchemaRegistry`, `EvidenceValidityNormalizer`, all domain & adapter ports. |
 | **Core** | `:core:domain` | `wameed.kotlin.jvm` | Immutable `SafetyDecisionRecord` enforcing non-clear-path & no `isSafe: Boolean` invariants. |
@@ -19,8 +19,8 @@ This catalog documents every finalized Gradle module, its package ownership, cor
 | **Feature** | `:features:memory` | `wameed.kotlin.jvm` | `DefaultObjectMemoryService` (`HybridObjectQueryPlanner`), `ConsentGatedPeopleMemoryService`, `DefaultPlaceMemoryService`. |
 | **Feature** | `:features:navigation` | `wameed.kotlin.jvm` | `KnownPlaceGraphRouter`, `IndoorLocalizationEstimator`, `SafetyGatedNavigationService`. |
 | **Feature** | `:features:agent` | `wameed.kotlin.jvm` | All 9 canonical Agent components (`IntentResolver` .. `ResponseComposer`) + `HybridAgentOrchestrator`. |
-| **Adapter** | `:adapters:android` | `wameed.android.library` | `AndroidClock`, `AndroidSessionEpochGuard`, `CameraXSessionAdapter`, `AndroidAudioCaptureAdapter`, `AndroidSensorGateway`. |
-| **Adapter** | `:adapters:ai-runtime` | `wameed.android.library` | `Sha256ModelIntegrityVerifier`, `DefaultModelResidencyManager`, `ResilientServiceRuntimeOrchestrator`, `AndroidDeviceResourceProfiler`, `CpuReferenceRuntimeAdapter`. |
+| **Adapter** | `:adapters:android` | `wameed.android.library` | `AndroidClock`, `AndroidSessionEpochGuard`, `CameraXSessionAdapter` (with dynamic preview attach/detach & YUV extraction), `AndroidAudioCaptureAdapter`, `AndroidSensorGateway`, `AndroidSystemTtsAdapter`, `AndroidOfflineSpeechRecognizerAdapter`. |
+| **Adapter** | `:adapters:ai-runtime` | `wameed.android.library` | `Sha256ModelIntegrityVerifier`, `DefaultModelResidencyManager`, `ResilientServiceRuntimeOrchestrator`, `AndroidDeviceResourceProfiler`, `LiteRtObjectDetectorAdapter`, `MlKitOfflineOcrAdapter`, `CpuReferenceRuntimeAdapter`. |
 | **Adapter** | `:adapters:persistence` | `wameed.android.library` | `AndroidKeystoreEnvelopeCipher`, `EncryptedConsentRegistry`, `AtomicEncryptedFileVault`, `BoundedLocalVectorIndexAdapter`, `TransactionalLocalPersistenceAdapter`. |
 
 ## 2. Core Safety, Privacy & Architectural Invariants
