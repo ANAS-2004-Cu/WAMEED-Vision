@@ -7,13 +7,14 @@ Owns application-layer use-case boundary markers (`UseCaseCommand`, `UseCaseQuer
 
 ## Structure
 - `src/main/kotlin/com/wameed/vision/core/application/ApplicationBoundaries.kt`
-- `src/test/kotlin/com/wameed/vision/core/application/ArchitectureGuardrailTest.kt` (WP-01 architecture, manifest, and module README guardrail tests)
+- `src/main/kotlin/com/wameed/vision/core/application/LiveAwarenessVerticalSliceCoordinator.kt`
+- `src/test/kotlin/com/wameed/vision/core/application/ArchitectureGuardrailTest.kt`
+- `src/test/kotlin/com/wameed/vision/core/application/GovernanceAndTraceabilityTest.kt`
+- `src/test/kotlin/com/wameed/vision/core/application/LiveAwarenessVerticalSliceCoordinatorTest.kt`
 
 ## Public API
-- `UseCaseCommand`
-- `UseCaseQuery`
-- `UseCase<I, O>`
-- `ApplicationOrchestrator`
+- `UseCaseCommand`, `UseCaseQuery`, `UseCase<I, O>`, `ApplicationOrchestrator`
+- `AwarenessFrameCommand`, `AwarenessVerticalStageRunner`, `LiveAwarenessVerticalSliceCoordinator`
 
 ## Allowed & Forbidden Dependencies
 - **Allowed**: `:core:common`, `:core:domain`, `:core:coordination`, Kotlin stdlib, JUnit 5 (test only).

@@ -11,24 +11,50 @@ import com.wameed.vision.adapters.android.AndroidClock
 import com.wameed.vision.adapters.android.AndroidSensorGateway
 import com.wameed.vision.adapters.android.AndroidSessionEpochGuard
 import com.wameed.vision.adapters.android.CameraXSessionAdapter
+import com.wameed.vision.core.application.AwarenessFrameCommand
+import com.wameed.vision.core.application.LiveAwarenessVerticalSliceCoordinator
+import com.wameed.vision.core.common.AppResult
 import com.wameed.vision.core.common.Clock
 import com.wameed.vision.core.common.IdGenerator
 import com.wameed.vision.core.contracts.BufferLeaseManager
+import com.wameed.vision.core.contracts.EventSchemaRegistry
+import com.wameed.vision.core.contracts.EventValidator
 import com.wameed.vision.core.contracts.platform.AudioCaptureGateway
+import com.wameed.vision.core.contracts.platform.CameraFrameMetadata
 import com.wameed.vision.core.contracts.platform.CameraSessionGateway
+import com.wameed.vision.core.contracts.platform.PixelFormatType
 import com.wameed.vision.core.contracts.platform.SensorGateway
 import com.wameed.vision.core.contracts.platform.SessionEpochGuard
+import com.wameed.vision.core.contracts.runtime.AcceleratorType
 import com.wameed.vision.core.contracts.runtime.DeviceResourceProfiler
 import com.wameed.vision.core.contracts.runtime.ModelResidencyManager
 import com.wameed.vision.core.contracts.runtime.RuntimeEngineType
+import com.wameed.vision.core.contracts.runtime.RuntimeInferenceOutput
+import com.wameed.vision.core.contracts.speech.SpeechPolicyPort
+import com.wameed.vision.core.coordination.ContextStore
 import com.wameed.vision.core.coordination.DefaultBufferLeaseManager
+import com.wameed.vision.core.coordination.DefaultContextStore
+import com.wameed.vision.core.coordination.DefaultEventRouter
+import com.wameed.vision.core.coordination.DefaultResourceScheduler
+import com.wameed.vision.core.coordination.DefaultTaskCoordinator
+import com.wameed.vision.core.coordination.EventRouter
+import com.wameed.vision.core.coordination.PrioritySpeechPolicyDispatcher
+import com.wameed.vision.core.coordination.ResourceScheduler
+import com.wameed.vision.core.coordination.TaskCoordinator
+import com.wameed.vision.features.perception.DefaultObjectDetectionService
+import com.wameed.vision.features.perception.LivePerceptionPipeline
+import com.wameed.vision.features.perception.PerceptionStageServices
+import com.wameed.vision.features.perception.TemporalObjectTracker
+import com.wameed.vision.features.spatialsafety.DefaultSafetySupervisor
+import com.wameed.vision.features.spatialsafety.DefaultSpatialReasoningService
 import java.util.UUID
 
 /**
  * Composition root shell for WAMEED-Vision.
  *
- * Advances the durable process epoch in [onCreate] (`P2-INT-016`) and wires platform and
- * runtime/resource gateways without auto-starting camera/mic hardware or loading ML models at startup.
+ * Advances the durable process epoch in [onCreate] (`P2-INT-016`) and wires platform,
+ * runtime/resource, perception, spatial-safety, and speech policy components without
+ * auto-starting camera/mic hardware or loading ML models at startup.
  */
 class WameedApplication : Application() {
 
@@ -39,6 +65,16 @@ class WameedApplication : Application() {
     lateinit var sessionEpochGuard: SessionEpochGuard
         private set
     lateinit var bufferLeaseManager: BufferLeaseManager
+        private set
+    lateinit var contextStore: ContextStore
+        private set
+    lateinit var eventRouter: EventRouter
+        private set
+    lateinit var resourceScheduler: ResourceScheduler
+        private set
+    lateinit var taskCoordinator: TaskCoordinator
+        private set
+    lateinit var speechPolicy: SpeechPolicyPort
         private set
     lateinit var cameraSessionGateway: CameraSessionGateway
         private set
@@ -54,6 +90,8 @@ class WameedApplication : Application() {
         private set
     lateinit var serviceRuntimeOrchestrator: ResilientServiceRuntimeOrchestrator
         private set
+    lateinit var liveAwarenessCoordinator: LiveAwarenessVerticalSliceCoordinator
+        private set
 
     override fun onCreate() {
         super.onCreate()
@@ -62,49 +100,138 @@ class WameedApplication : Application() {
         val epochGuard = AndroidSessionEpochGuard(this, uuidGenerator).also {
             it.advanceEpochOnProcessStart()
         }
-        val leaseManager = DefaultBufferLeaseManager(
-            capacity = DEFAULT_LIVE_BUFFER_POOL_CAPACITY,
+        val leaseManager = DefaultBufferLeaseManager(DEFAULT_LIVE_BUFFER_POOL_CAPACITY, androidClock, uuidGenerator)
+        val store = DefaultContextStore(androidClock)
+        val router = DefaultEventRouter(
             clock = androidClock,
-            idGenerator = uuidGenerator,
+            validator = EventValidator(EventSchemaRegistry.withDefaultSchemas(), androidClock),
         )
-        val verifier = Sha256ModelIntegrityVerifier(androidClock)
-        val residency = DefaultModelResidencyManager(androidClock)
-        val profiler = AndroidDeviceResourceProfiler(this, androidClock)
-        val cpuAdapter = CpuReferenceRuntimeAdapter(androidClock, uuidGenerator)
+        val scheduler = DefaultResourceScheduler(androidClock)
+        val coordinator = DefaultTaskCoordinator(androidClock, scheduler, store, leaseManager)
+        val speech = PrioritySpeechPolicyDispatcher(androidClock)
 
         clock = androidClock
         idGenerator = uuidGenerator
         sessionEpochGuard = epochGuard
         bufferLeaseManager = leaseManager
+        contextStore = store
+        eventRouter = router
+        resourceScheduler = scheduler
+        taskCoordinator = coordinator
+        speechPolicy = speech
+        wirePlatformGateways(epochGuard)
+        wireRuntimeAndSafetyPipeline()
+    }
+
+    private fun wirePlatformGateways(epochGuard: AndroidSessionEpochGuard) {
         cameraSessionGateway = CameraXSessionAdapter(
             context = this,
-            clock = androidClock,
-            idGenerator = uuidGenerator,
-            bufferLeaseManager = leaseManager,
+            clock = clock,
+            idGenerator = idGenerator,
+            bufferLeaseManager = bufferLeaseManager,
             sessionEpochGuard = epochGuard,
         )
-        audioCaptureGateway = AndroidAudioCaptureAdapter(
-            context = this,
-            clock = androidClock,
-            sessionEpochGuard = epochGuard,
-        )
-        sensorGateway = AndroidSensorGateway(
-            context = this,
-            clock = androidClock,
-        )
+        audioCaptureGateway = AndroidAudioCaptureAdapter(this, clock, epochGuard)
+        sensorGateway = AndroidSensorGateway(this, clock)
+    }
+
+    private fun wireRuntimeAndSafetyPipeline() {
+        val verifier = Sha256ModelIntegrityVerifier(clock)
+        val residency = DefaultModelResidencyManager(clock)
+        val profiler = AndroidDeviceResourceProfiler(this, clock)
+        val cpuAdapter = CpuReferenceRuntimeAdapter(clock, idGenerator)
+
         modelIntegrityVerifier = verifier
         modelResidencyManager = residency
         deviceResourceProfiler = profiler
         serviceRuntimeOrchestrator = ResilientServiceRuntimeOrchestrator(
-            clock = androidClock,
+            clock = clock,
             integrityVerifier = verifier,
             residencyManager = residency,
             resourceProfiler = profiler,
             enginesByType = mapOf(RuntimeEngineType.CPU_REFERENCE to cpuAdapter),
         )
+        liveAwarenessCoordinator = buildVerticalCoordinator()
     }
+
+    private fun buildVerticalCoordinator(): LiveAwarenessVerticalSliceCoordinator {
+        val detector = DefaultObjectDetectionService(
+            clock = clock,
+            idGenerator = idGenerator,
+            sessionEpochGuard = sessionEpochGuard,
+            runtimeExecutor = { input ->
+                AppResult.Success(
+                    RuntimeInferenceOutput(
+                        operationId = input.operationId,
+                        modelId = "cpu-reference-idle",
+                        executedEngine = RuntimeEngineType.CPU_REFERENCE,
+                        executedAccelerator = AcceleratorType.CPU,
+                        isDegradedFallback = false,
+                        scores = input.features,
+                    ),
+                )
+            },
+        )
+        val stages = VerticalStages(
+            perception = LivePerceptionPipeline(
+                clock = clock,
+                idGenerator = idGenerator,
+                bufferLeaseManager = bufferLeaseManager,
+                services = PerceptionStageServices(detector, TemporalObjectTracker()),
+                contextStore = contextStore,
+                eventRouter = eventRouter,
+            ),
+            spatial = DefaultSpatialReasoningService(clock, idGenerator, eventRouter),
+            safety = DefaultSafetySupervisor(clock, idGenerator, contextStore, speechPolicy, eventRouter),
+        )
+        return LiveAwarenessVerticalSliceCoordinator(
+            clock = clock,
+            idGenerator = idGenerator,
+            taskCoordinator = taskCoordinator,
+            contextStore = contextStore,
+        ) { cmd: AwarenessFrameCommand, corrId ->
+            runVerticalStage(cmd, corrId, stages)
+        }
+    }
+
+    private fun runVerticalStage(
+        cmd: AwarenessFrameCommand,
+        corrId: com.wameed.vision.core.common.CorrelationId,
+        stages: VerticalStages,
+    ): AppResult<com.wameed.vision.core.domain.SafetyDecisionRecord> {
+        val frame = CameraFrameMetadata(
+            bufferId = cmd.bufferId,
+            sessionId = cmd.sessionId,
+            sourceSequence = cmd.sourceSequence,
+            captureTimeMonotonicMs = cmd.captureTimeMonotonicMs,
+            rotationDegrees = 0,
+            width = DEFAULT_FRAME_WIDTH,
+            height = DEFAULT_FRAME_HEIGHT,
+            pixelFormat = PixelFormatType.YUV_420_888,
+        )
+        return when (val percRes = stages.perception.processFrame(frame, corrId)) {
+            is AppResult.Failure -> percRes
+            is AppResult.Success -> when (
+                val spatialRes = stages.spatial.assess(percRes.value, sensorGateway.latestMotionSample.value)
+            ) {
+                is AppResult.Failure -> spatialRes
+                is AppResult.Success -> when (val safRes = stages.safety.evaluate(spatialRes.value, corrId)) {
+                    is AppResult.Failure -> safRes
+                    is AppResult.Success -> AppResult.Success(contextStore.currentSafetyDecision())
+                }
+            }
+        }
+    }
+
+    private data class VerticalStages(
+        val perception: LivePerceptionPipeline,
+        val spatial: DefaultSpatialReasoningService,
+        val safety: DefaultSafetySupervisor,
+    )
 
     companion object {
         private const val DEFAULT_LIVE_BUFFER_POOL_CAPACITY = 4
+        private const val DEFAULT_FRAME_WIDTH = 640
+        private const val DEFAULT_FRAME_HEIGHT = 480
     }
 }

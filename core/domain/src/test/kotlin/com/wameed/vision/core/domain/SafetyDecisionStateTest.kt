@@ -1,5 +1,6 @@
 package com.wameed.vision.core.domain
 
+import com.wameed.vision.core.common.DepthEstimate as CommonDepthEstimate
 import com.wameed.vision.core.common.EventId
 import com.wameed.vision.core.common.EvidenceCompleteness
 import com.wameed.vision.core.common.EvidenceValidity
@@ -92,15 +93,15 @@ class SafetyDecisionStateTest {
 
     @Test
     fun `depth estimate relative type cannot expose metric meters`() {
-        val relative = DepthEstimate.Relative(relativeScore = 0.42)
+        val relative = CommonDepthEstimate.Relative(relativeScore = 0.42)
         assertEquals(DepthEstimateType.RELATIVE_DEPTH, relative.estimateType)
         assertNull(relative.metricMetersOrNull())
 
-        val relativeClass = DepthEstimate.Relative::class.java
+        val relativeClass = CommonDepthEstimate.Relative::class.java
         assertFalse("distanceMeters" in relativeClass.declaredFields.map { it.name })
         assertFalse("getDistanceMeters" in relativeClass.declaredMethods.map { it.name })
 
-        val metric = DepthEstimate.Metric(distanceMeters = 2.4, uncertaintyMeters = 0.25)
+        val metric = CommonDepthEstimate.Metric(distanceMeters = 2.4, uncertaintyMeters = 0.25)
         assertEquals(DepthEstimateType.METRIC_DEPTH, metric.estimateType)
         assertEquals(2.4, metric.metricMetersOrNull())
 

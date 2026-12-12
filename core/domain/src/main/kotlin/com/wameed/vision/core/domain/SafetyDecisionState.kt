@@ -1,46 +1,12 @@
 package com.wameed.vision.core.domain
 
-import com.wameed.vision.core.common.EventId
 import com.wameed.vision.core.common.EvidenceCompleteness
 import com.wameed.vision.core.common.EvidenceValidity
 import com.wameed.vision.core.common.Freshness
 
-/**
- * Explicit safety decision classification (`Phase 2 Detailed Technical Design v1.3`, `ADR-004`).
- *
- * Intentionally omits any boolean `isSafe` collapse so callers must handle hazards,
- * uncertainty, conflict, and stale/insufficient evidence explicitly (`FR-056`).
- */
-enum class SafetyDecisionState {
-    HAZARD_DETECTED,
-    POTENTIAL_HAZARD,
-    INSUFFICIENT_EVIDENCE,
-    CONFLICTING_EVIDENCE,
-    NO_HAZARD_OBSERVED_IN_VALID_REGION,
-}
-
-/**
- * Severity classification for detected or potential environmental hazards.
- */
-enum class HazardSeverity {
-    LOW,
-    MEDIUM,
-    HIGH,
-    CRITICAL,
-}
-
-/**
- * Reference to supporting observation evidence backing a [SafetyDecisionRecord].
- */
-data class EvidenceReference(
-    val eventId: EventId,
-    val source: String,
-    val captureTimeMonotonicMs: Long,
-) {
-    init {
-        require(source.isNotBlank()) { "EvidenceReference source must not be blank" }
-    }
-}
+typealias SafetyDecisionState = com.wameed.vision.core.common.SafetyDecisionState
+typealias HazardSeverity = com.wameed.vision.core.common.HazardSeverity
+typealias EvidenceReference = com.wameed.vision.core.common.EvidenceReference
 
 /**
  * Immutable safety evaluation record enforcing `FR-056` and `ADR-004` invariants:

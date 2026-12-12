@@ -24,6 +24,8 @@ dependencies {
     implementation(project(":core:domain"))
     implementation(project(":core:coordination"))
     implementation(project(":core:application"))
+    implementation(project(":features:perception"))
+    implementation(project(":features:spatial-safety"))
     implementation(project(":adapters:android"))
     implementation(project(":adapters:ai-runtime"))
 
@@ -31,4 +33,5 @@ dependencies {
     implementation(libs.androidx.activity)
 
     testImplementation(libs.junit4)
+    testImplementation(testFixtures(project(":core:common")))
 }

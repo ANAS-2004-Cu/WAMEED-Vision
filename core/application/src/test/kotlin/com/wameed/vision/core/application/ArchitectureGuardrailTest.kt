@@ -125,19 +125,63 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
-    fun `module dependency graph matches WP-04 rules and has zero cycles`() {
+    fun `features perception and spatial safety keep strict isolation and zero isSafe booleans`() {
+        val perceptionDir = moduleDir(":features:perception")
+        val safetyDir = moduleDir(":features:spatial-safety")
+        val forbiddenImports = listOf(
+            "android.",
+            "androidx.",
+            "org.onnxruntime.",
+            "com.google.ai.edge.litert.",
+            "androidx.room.",
+            "com.wameed.vision.adapters.",
+            "com.wameed.vision.features.spatialsafety.",
+            "com.wameed.vision.features.perception.",
+        )
+        val forbiddenTokens = listOf(
+            "android.", "androidx.", "onnxruntime", "litert", "sherpa-onnx",
+            "sqlcipher", "camerax", "androidx.room", ":adapters:",
+        )
+        for ((name, dir) in listOf(":features:perception" to perceptionDir, ":features:spatial-safety" to safetyDir)) {
+            val ownPackagePrefix = if (name == ":features:perception") {
+                "com.wameed.vision.features.perception."
+            } else {
+                "com.wameed.vision.features.spatialsafety."
+            }
+            assertNoForbiddenImports(name, dir, forbiddenImports.filter { it != ownPackagePrefix })
+            assertNoForbiddenBuildTokens(name, File(dir, "build.gradle.kts"), forbiddenTokens)
+            val ktFiles = File(dir, "src/main/kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }
+            for (kt in ktFiles) {
+                val codeOnly = kt.readLines()
+                    .filterNot { line ->
+                        val t = line.trim()
+                        t.startsWith("//") || t.startsWith("*") || t.startsWith("/*")
+                    }
+                    .joinToString("\n")
+                assertFalse(
+                    Regex("""\b(isSafe|getIsSafe)\b""").containsMatchIn(codeOnly),
+                    "Forbidden isSafe boolean in ${kt.relativeTo(repoRoot)}",
+                )
+            }
+        }
+    }
+
+    @Test
+    fun `module dependency graph matches WP-05 rules and has zero cycles`() {
         val modules = parseIncludedModules(File(repoRoot, "settings.gradle.kts"))
         val expectedModules = setOf(
             ":app",
             ":adapters:android",
             ":adapters:ai-runtime",
+            ":features:perception",
+            ":features:spatial-safety",
             ":core:common",
             ":core:contracts",
             ":core:domain",
             ":core:coordination",
             ":core:application",
         )
-        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare only the 8 WP-04 modules")
+        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare only the 10 WP-05 modules")
 
         val dependenciesByModule = modules.associateWith { module ->
             parseProjectDependencies(File(moduleDir(module), "build.gradle.kts"))
@@ -161,6 +205,14 @@ class ArchitectureGuardrailTest {
         assertEquals(
             setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination"),
             dependenciesByModule[":adapters:ai-runtime"],
+        )
+        assertEquals(
+            setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination"),
+            dependenciesByModule[":features:perception"],
+        )
+        assertEquals(
+            setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination"),
+            dependenciesByModule[":features:spatial-safety"],
         )
 
         assertNoCycles(dependenciesByModule)
@@ -290,8 +342,11 @@ class ArchitectureGuardrailTest {
     }
 
     private fun parseProjectDependencies(buildFile: File): Set<String> {
-        val regex = Regex("""project\("([^"]+)"\)""")
-        return regex.findAll(buildFile.readText()).map { it.groupValues[1] }.toSet()
+        val regex = Regex("""\b(?:implementation|api)\(\s*(?:testFixtures\()?project\("([^"]+)"\)""")
+        return buildFile.readLines()
+            .filterNot { it.trim().startsWith("testImplementation") }
+            .flatMap { line -> regex.findAll(line).map { it.groupValues[1] }.toList() }
+            .toSet()
     }
 
     private fun assertNoCycles(graph: Map<String, Set<String>>) {

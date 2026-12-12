@@ -47,49 +47,91 @@ class EventSchemaRegistry {
          * Pre-populated registry covering baseline WAMEED-Vision core event types.
          */
         fun withDefaultSchemas(): EventSchemaRegistry = EventSchemaRegistry().apply {
-            val standardObservationStatuses = setOf("OBSERVED", "DEGRADED", "NO_SIGNAL", "ERROR")
-            val standardLifecycleStatuses = setOf(
-                "EMITTED",
-                "ACCEPTED",
-                "CANCEL_REQUESTED",
-                "CANCELLED_CONFIRMED",
-                "COMPLETED",
-                "FAILED",
-            )
-            listOf(
-                EventSchemaDefinition(
-                    eventType = "perception.frame.captured",
-                    supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
-                    allowedStatuses = setOf("CAPTURED", "DROPPED", "ERROR"),
-                    requiresValidity = true,
-                    requiresPayloadOrRef = true,
-                ),
-                EventSchemaDefinition(
-                    eventType = "perception.detection.result",
-                    supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
-                    allowedStatuses = standardObservationStatuses,
-                    requiresValidity = true,
-                ),
-                EventSchemaDefinition(
-                    eventType = "spatial.safety.decision",
-                    supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
-                    allowedStatuses = setOf("EVALUATED", "DEGRADED", "INDETERMINATE", "ERROR"),
-                    requiresValidity = true,
-                ),
-                EventSchemaDefinition(
-                    eventType = "coordination.task.lifecycle",
-                    supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
-                    allowedStatuses = standardLifecycleStatuses,
-                    requiresValidity = false,
-                ),
-                EventSchemaDefinition(
-                    eventType = "voice.command.transcript",
-                    supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
-                    allowedStatuses = setOf("TRANSCRIBED", "PARTIAL", "NO_SPEECH", "ERROR"),
-                    requiresValidity = true,
-                ),
-            ).forEach(::register)
+            val observationStatuses = setOf("OBSERVED", "DEGRADED", "NO_SIGNAL", "ERROR")
+            baselineCoreSchemas(observationStatuses).forEach(::register)
+            wp05FeatureSchemas(observationStatuses).forEach(::register)
         }
+
+        private fun baselineCoreSchemas(observationStatuses: Set<String>): List<EventSchemaDefinition> = listOf(
+            EventSchemaDefinition(
+                eventType = "perception.frame.captured",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf("CAPTURED", "DROPPED", "ERROR"),
+                requiresValidity = true,
+                requiresPayloadOrRef = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "perception.detection.result",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = observationStatuses,
+                requiresValidity = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "spatial.safety.decision",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf("EVALUATED", "DEGRADED", "INDETERMINATE", "ERROR"),
+                requiresValidity = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "coordination.task.lifecycle",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf(
+                    "EMITTED",
+                    "ACCEPTED",
+                    "CANCEL_REQUESTED",
+                    "CANCELLED_CONFIRMED",
+                    "COMPLETED",
+                    "FAILED",
+                ),
+                requiresValidity = false,
+            ),
+            EventSchemaDefinition(
+                eventType = "voice.command.transcript",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf("TRANSCRIBED", "PARTIAL", "NO_SPEECH", "ERROR"),
+                requiresValidity = true,
+            ),
+        )
+
+        private fun wp05FeatureSchemas(observationStatuses: Set<String>): List<EventSchemaDefinition> = listOf(
+            EventSchemaDefinition(
+                eventType = "perception.batch.completed",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = observationStatuses,
+                requiresValidity = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "perception.ocr.completed",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf("COMPLETED", "DEGRADED", "NO_TEXT", "ERROR"),
+                requiresValidity = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "spatial.assessment.updated",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf("ASSESSED", "DEGRADED", "CONFLICT", "INSUFFICIENT_EVIDENCE", "ERROR"),
+                requiresValidity = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "safety.decision.issued",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf(
+                    "HAZARD_DETECTED",
+                    "POTENTIAL_HAZARD",
+                    "INSUFFICIENT_EVIDENCE",
+                    "CONFLICTING_EVIDENCE",
+                    "NO_HAZARD_OBSERVED_IN_VALID_REGION",
+                    "ERROR",
+                ),
+                requiresValidity = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "speech.directive.dispatched",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf("QUEUED", "STARTED", "INTERRUPTED", "COMPLETED", "CANCELLED", "EXPIRED"),
+                requiresValidity = false,
+            ),
+        )
     }
 }
 

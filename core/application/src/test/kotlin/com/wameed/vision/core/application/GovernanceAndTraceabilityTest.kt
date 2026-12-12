@@ -53,7 +53,7 @@ class GovernanceAndTraceabilityTest {
             assertTrue(row[3].isNotBlank(), "Row ${index + 2} has blank owning_logical_components")
             assertTrue(row[4].isNotBlank(), "Row ${index + 2} has blank work_package")
             assertTrue(row[8] in allowedStatuses, "Unexpected status '${row[8]}' for ${row[0]}")
-            if (row[0].startsWith("FR-") || row[0].startsWith("AT-")) {
+            if (row[0].startsWith("FR-") || row[0].startsWith("AT-") || row[0].startsWith("SC-")) {
                 assertFalse(row[8] == "PASSED", "${row[0]} must not be marked PASSED before device/E2E gates")
             }
         }
@@ -127,18 +127,21 @@ class GovernanceAndTraceabilityTest {
     private fun assertWp02AndWp03TraceabilityStatuses(rowsById: Map<String, List<String>>) {
         val wp02CoreVerifiedIds = setOf("P2-INT-009", "P2-INT-018", "P2-INT-019", "P2-INT-024")
         val hostVerifiedPendingIds = setOf(
-            "FR-001", "FR-034", "FR-051", "FR-059", "FR-060", "FR-061", "FR-064", "FR-067",
-            "AT-08", "AT-09", "AT-10", "AT-13", "AT-14",
+            "FR-001", "FR-002", "FR-003", "FR-004", "FR-005", "FR-006", "FR-007", "FR-008",
+            "FR-009", "FR-010", "FR-011", "FR-034", "FR-043", "FR-051", "FR-056", "FR-058",
+            "FR-059", "FR-060", "FR-061", "FR-062", "FR-064", "FR-065", "FR-067",
+            "SC-01", "SC-02", "SC-03", "SC-04", "SC-10", "SC-12",
+            "AT-01", "AT-02", "AT-08", "AT-09", "AT-10", "AT-11", "AT-12", "AT-13", "AT-14",
             "P2-INT-002", "P2-INT-006", "P2-INT-013", "P2-INT-014", "P2-INT-016", "P2-INT-017",
         )
-        val wp04HostVerifiedIds = setOf("P2-INT-007", "P2-INT-008")
+        val hostOnlyVerifiedIds = setOf("P2-INT-007", "P2-INT-008", "P2-INT-001", "P2-INT-003")
         for (verifiedId in wp02CoreVerifiedIds) {
             val row = rowsById[verifiedId] ?: error("Missing $verifiedId in traceability.csv")
             assertEquals("VERIFIED_IN_CORE", row[8], "$verifiedId must be VERIFIED_IN_CORE in WP-02")
             assertFalse(row[6] == "PENDING" || row[6].isBlank(), "$verifiedId must record exact test_id")
             assertFalse(row[7] == "PENDING" || row[7].isBlank(), "$verifiedId must record evidence_artifact")
         }
-        for (hostOnlyId in wp04HostVerifiedIds) {
+        for (hostOnlyId in hostOnlyVerifiedIds) {
             val row = rowsById[hostOnlyId] ?: error("Missing $hostOnlyId in traceability.csv")
             assertEquals("VERIFIED_IN_HOST", row[8], "$hostOnlyId must be VERIFIED_IN_HOST in WP-04")
             assertFalse(row[6] == "PENDING" || row[6].isBlank(), "$hostOnlyId must record exact test_id")
