@@ -44,6 +44,8 @@ $env:ANDROID_HOME = "$env:LOCALAPPDATA\Android\Sdk"
 ```
 This executes Detekt (`maxIssues: 0`), Android Lint, architecture & traceability guardrails, and the full host/Robolectric unit and E2E test suites across all 16 modules.
 
+In CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)), pull requests to `main` run read-only verification, while every `push` to `main` additionally packages `app-debug.apk` as a uniquely named artifact and publishes a **GitHub Pre-release** (`--prerelease`). Production releases remain gated on [`RELEASE_READINESS_AND_DEVICE_GATES.md`](docs/testing/RELEASE_READINESS_AND_DEVICE_GATES.md) (`P3-OD-01..P3-OD-14`).
+
 ## Extension/Replacement
 - **Models & Runtimes**: Implement `ServiceRuntimeAdapter` in `:adapters:ai-runtime` and follow [`MODEL_LIFECYCLE_AND_SWAP_GUIDE.md`](docs/model-registry/MODEL_LIFECYCLE_AND_SWAP_GUIDE.md).
 - **Persistence & Vectors**: Swap `LocalMemoryPersistencePort` or `LocalVectorIndexPort` behind `:adapters:persistence` (`P3-OD-06`, `P3-OD-07`).

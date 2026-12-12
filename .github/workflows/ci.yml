@@ -6,6 +6,9 @@ on:
   pull_request:
     branches: [ main ]
 
+permissions:
+  contents: read
+
 jobs:
   build-and-check:
     name: Build, Lint, Detekt & Architecture Checks
@@ -29,3 +32,66 @@ jobs:
 
       - name: Run clean build and check
         run: ./gradlew clean build check
+
+      - name: Package uniquely named debug APK artifact
+        run: |
+          SHORT_SHA="$(echo "${GITHUB_SHA}" | cut -c1-7)"
+          APK_SOURCE="app/build/outputs/apk/debug/app-debug.apk"
+          if [ ! -s "${APK_SOURCE}" ]; then
+            echo "Missing or empty APK at ${APK_SOURCE}" >&2
+            exit 1
+          fi
+          mkdir -p build/release-assets
+          APK_TARGET="build/release-assets/WAMEED-Vision-pre.${GITHUB_RUN_NUMBER}-${SHORT_SHA}-debug.apk"
+          cp "${APK_SOURCE}" "${APK_TARGET}"
+          ls -lh "${APK_TARGET}"
+
+      - name: Upload debug APK artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: wameed-vision-debug-apk
+          path: build/release-assets/*.apk
+          retention-days: 14
+
+  publish-prerelease:
+    name: Publish Debug Pre-Release on main
+    needs: build-and-check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Download built debug APK artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: wameed-vision-debug-apk
+          path: release-assets
+
+      - name: Create GitHub Pre-Release with debug APK
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          SHORT_SHA="$(echo "${GITHUB_SHA}" | cut -c1-7)"
+          TAG="pre-v0.1.${GITHUB_RUN_NUMBER}-${SHORT_SHA}"
+          TITLE="WAMEED Vision Pre-Release v0.1.${GITHUB_RUN_NUMBER} (${SHORT_SHA})"
+          NOTES_FILE="$(mktemp)"
+          cat <<EOF > "${NOTES_FILE}"
+          ## Automated Debug Pre-Release
+
+          - **Commit**: ${GITHUB_SHA}
+          - **Workflow Run**: #${GITHUB_RUN_NUMBER}
+          - **Verification**: Passed CI \`./gradlew clean build check\` across all 16 Gradle modules (Detekt, Android Lint, architecture guardrails, and host/Robolectric test suites).
+          - **Artifact**: \`WAMEED-Vision-pre.${GITHUB_RUN_NUMBER}-${SHORT_SHA}-debug.apk\`
+
+          > **Governance Notice**: This is an automated debug pre-release built from \`main\`. Physical **Samsung Galaxy A23** hardware validation, AI model promotion/benchmarking, and commercial licensing release gates (\`P3-OD-01\` through \`P3-OD-14\`) remain explicitly **OPEN**. Do not treat this debug APK as production release clearance.
+          EOF
+          gh release create "${TAG}" release-assets/*.apk \
+            --prerelease \
+            --target "${GITHUB_SHA}" \
+            --title "${TITLE}" \
+            --notes-file "${NOTES_FILE}"
+          rm -f "${NOTES_FILE}"

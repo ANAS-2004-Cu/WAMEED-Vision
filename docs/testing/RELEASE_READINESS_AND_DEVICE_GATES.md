@@ -1,6 +1,7 @@
 # Release Readiness & Physical Device Validation Gates — WAMEED Vision
 
 - **Host Baseline (`Gate G6` / `WP-10`)**: All 16 Gradle modules build `--offline` with zero Detekt issues, zero Android Lint errors, `ArchitectureGuardrailTest` (`P2-INT-023`), `GovernanceAndTraceabilityTest`, and full host unit + Robolectric E2E suites passing.
+- **Automated CI Debug Pre-Releases**: On every `push` to `main`, [`.github/workflows/ci.yml`](../../.github/workflows/ci.yml) runs `./gradlew clean build check` and publishes `WAMEED-Vision-pre.<run>-<sha>-debug.apk` strictly as a **GitHub Pre-release** (`--prerelease`) using `secrets.GITHUB_TOKEN`, while pull-request checks remain read-only. Production release promotion remains blocked until `P3-OD-01..P3-OD-14` close.
 - **Physical Device Status**: Real **Samsung Galaxy A23 (`Snapdragon 680`, SM-A235F/DS)** hardware validation remains **PENDING** (`HOST_VERIFIED_DEVICE_PENDING` across all hardware-dependent `FR-*`, `SC-*`, and `AT-*` rows in [`traceability.csv`](traceability.csv)).
 
 ## 1. Open Research, Hardware & Release Decisions (`P3-OD-01` .. `P3-OD-14`)
