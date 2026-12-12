@@ -26,6 +26,7 @@ dependencies {
     implementation(project(":core:application"))
     implementation(project(":features:perception"))
     implementation(project(":features:spatial-safety"))
+    implementation(project(":features:voice"))
     implementation(project(":adapters:android"))
     implementation(project(":adapters:ai-runtime"))
 

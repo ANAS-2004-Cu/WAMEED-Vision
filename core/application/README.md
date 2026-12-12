@@ -8,6 +8,7 @@ Owns application-layer use-case boundary markers (`UseCaseCommand`, `UseCaseQuer
 ## Structure
 - `src/main/kotlin/com/wameed/vision/core/application/ApplicationBoundaries.kt`
 - `src/main/kotlin/com/wameed/vision/core/application/LiveAwarenessVerticalSliceCoordinator.kt`
+- `src/main/kotlin/com/wameed/vision/core/application/VoiceInteractionOrchestrator.kt`
 - `src/test/kotlin/com/wameed/vision/core/application/ArchitectureGuardrailTest.kt`
 - `src/test/kotlin/com/wameed/vision/core/application/GovernanceAndTraceabilityTest.kt`
 - `src/test/kotlin/com/wameed/vision/core/application/LiveAwarenessVerticalSliceCoordinatorTest.kt`
@@ -15,6 +16,7 @@ Owns application-layer use-case boundary markers (`UseCaseCommand`, `UseCaseQuer
 ## Public API
 - `UseCaseCommand`, `UseCaseQuery`, `UseCase<I, O>`, `ApplicationOrchestrator`
 - `AwarenessFrameCommand`, `AwarenessVerticalStageRunner`, `LiveAwarenessVerticalSliceCoordinator`
+- `VoiceTurnCommand`, `VoiceTurnOutcomeSummary`, `VoiceTurnStageRunner`, `VoiceInteractionOrchestrator`
 
 ## Allowed & Forbidden Dependencies
 - **Allowed**: `:core:common`, `:core:domain`, `:core:coordination`, Kotlin stdlib, JUnit 5 (test only).

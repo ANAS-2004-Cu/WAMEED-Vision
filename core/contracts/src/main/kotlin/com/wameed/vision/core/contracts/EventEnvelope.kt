@@ -21,6 +21,7 @@ enum class ConfidenceEvidenceType {
     PLACE_RECOGNITION,
     POSE_ESTIMATE,
     ASR_TRANSCRIPT,
+    INTENT_CLASSIFICATION,
     SAFETY_FUSION,
 }
 

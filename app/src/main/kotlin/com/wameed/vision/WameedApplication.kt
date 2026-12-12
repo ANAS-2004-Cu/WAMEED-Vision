@@ -13,9 +13,13 @@ import com.wameed.vision.adapters.android.AndroidSessionEpochGuard
 import com.wameed.vision.adapters.android.CameraXSessionAdapter
 import com.wameed.vision.core.application.AwarenessFrameCommand
 import com.wameed.vision.core.application.LiveAwarenessVerticalSliceCoordinator
+import com.wameed.vision.core.application.VoiceInteractionOrchestrator
+import com.wameed.vision.core.application.VoiceTurnCommand
+import com.wameed.vision.core.application.VoiceTurnOutcomeSummary
 import com.wameed.vision.core.common.AppResult
 import com.wameed.vision.core.common.Clock
 import com.wameed.vision.core.common.IdGenerator
+import com.wameed.vision.core.common.OperationOutcome
 import com.wameed.vision.core.contracts.BufferLeaseManager
 import com.wameed.vision.core.contracts.EventSchemaRegistry
 import com.wameed.vision.core.contracts.EventValidator
@@ -31,6 +35,10 @@ import com.wameed.vision.core.contracts.runtime.ModelResidencyManager
 import com.wameed.vision.core.contracts.runtime.RuntimeEngineType
 import com.wameed.vision.core.contracts.runtime.RuntimeInferenceOutput
 import com.wameed.vision.core.contracts.speech.SpeechPolicyPort
+import com.wameed.vision.core.contracts.voice.ActivationMode
+import com.wameed.vision.core.contracts.voice.AudioChunkInput
+import com.wameed.vision.core.contracts.voice.TtsEnginePort
+import com.wameed.vision.core.contracts.voice.VoiceTurnRequest
 import com.wameed.vision.core.coordination.ContextStore
 import com.wameed.vision.core.coordination.DefaultBufferLeaseManager
 import com.wameed.vision.core.coordination.DefaultContextStore
@@ -47,6 +55,11 @@ import com.wameed.vision.features.perception.PerceptionStageServices
 import com.wameed.vision.features.perception.TemporalObjectTracker
 import com.wameed.vision.features.spatialsafety.DefaultSafetySupervisor
 import com.wameed.vision.features.spatialsafety.DefaultSpatialReasoningService
+import com.wameed.vision.features.voice.MultiTurnDialogueStateMachine
+import com.wameed.vision.features.voice.RuleBasedMultilingualIntentParser
+import com.wameed.vision.features.voice.VoiceInteractionPipeline
+import com.wameed.vision.features.voice.VoicePipelineCollaborators
+import com.wameed.vision.features.voice.VoicePipelineEngines
 import java.util.UUID
 
 /**
@@ -91,6 +104,10 @@ class WameedApplication : Application() {
     lateinit var serviceRuntimeOrchestrator: ResilientServiceRuntimeOrchestrator
         private set
     lateinit var liveAwarenessCoordinator: LiveAwarenessVerticalSliceCoordinator
+        private set
+    lateinit var ttsEngine: TtsEnginePort
+        private set
+    lateinit var voiceInteractionOrchestrator: VoiceInteractionOrchestrator
         private set
 
     override fun onCreate() {
@@ -152,6 +169,72 @@ class WameedApplication : Application() {
             enginesByType = mapOf(RuntimeEngineType.CPU_REFERENCE to cpuAdapter),
         )
         liveAwarenessCoordinator = buildVerticalCoordinator()
+        wireVoicePipeline()
+    }
+
+    private fun wireVoicePipeline() {
+        val fallbackTts = OfflineTtsFallbackAdapter(clock)
+        ttsEngine = fallbackTts
+        val voicePipeline = VoiceInteractionPipeline(
+            clock = clock,
+            idGenerator = idGenerator,
+            engines = VoicePipelineEngines(
+                audioCaptureGateway = audioCaptureGateway,
+                vadEngine = OfflineReferenceVadAdapter(idGenerator),
+                asrEngine = OfflineReferenceAsrAdapter(idGenerator),
+                ttsEngine = fallbackTts,
+            ),
+            collaborators = VoicePipelineCollaborators(
+                intentParser = RuleBasedMultilingualIntentParser(),
+                dialogueStateMachine = MultiTurnDialogueStateMachine(clock, idGenerator),
+                speechPolicy = speechPolicy,
+                eventRouter = eventRouter,
+            ),
+        )
+        voiceInteractionOrchestrator = VoiceInteractionOrchestrator(
+            clock = clock,
+            idGenerator = idGenerator,
+            taskCoordinator = taskCoordinator,
+        ) { command: VoiceTurnCommand ->
+            mapVoiceOutcome(voicePipeline, command)
+        }
+    }
+
+    private fun mapVoiceOutcome(
+        voicePipeline: VoiceInteractionPipeline,
+        command: VoiceTurnCommand,
+    ): OperationOutcome<VoiceTurnOutcomeSummary> {
+        val res = voicePipeline.handleVoiceTurn(
+            VoiceTurnRequest(
+                sessionId = command.sessionId,
+                conversationId = command.conversationId,
+                activationMode = ActivationMode.PUSH_TO_TALK,
+                audioChunk = AudioChunkInput(
+                    chunkId = command.chunkId,
+                    sessionId = command.sessionId,
+                    activationMode = ActivationMode.PUSH_TO_TALK,
+                    captureTimeMonotonicMs = command.captureTimeMonotonicMs,
+                    durationMs = command.durationMs,
+                    transcriptSeedHint = command.transcriptSeedHint,
+                ),
+                userInitiated = command.userInitiated,
+                responseDraft = command.responseDraft,
+            ),
+        )
+        val turnResult = res.value
+        val summary = turnResult?.let {
+            VoiceTurnOutcomeSummary(
+                intentName = it.parsedIntent?.intentType?.name ?: "NO_SPEECH",
+                languageName = it.parsedIntent?.language?.name ?: "UNKNOWN_LANGUAGE",
+                resolvedTarget = it.turnState.referencedTargetLabel,
+                spoken = it.ttsOutcome?.spoken == true,
+                degradedTts = it.ttsOutcome?.availabilityState?.name?.startsWith("DEGRADED") == true,
+                clarificationRequired = it.parsedIntent?.requiresClarification == true,
+                contextWasExpired = it.contextWasExpired,
+                responseText = it.turnState.lastSpokenSummary.orEmpty(),
+            )
+        }
+        return OperationOutcome(res.executionStatus, summary, res.error)
     }
 
     private fun buildVerticalCoordinator(): LiveAwarenessVerticalSliceCoordinator {

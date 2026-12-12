@@ -50,6 +50,7 @@ class EventSchemaRegistry {
             val observationStatuses = setOf("OBSERVED", "DEGRADED", "NO_SIGNAL", "ERROR")
             baselineCoreSchemas(observationStatuses).forEach(::register)
             wp05FeatureSchemas(observationStatuses).forEach(::register)
+            wp06VoiceSchemas().forEach(::register)
         }
 
         private fun baselineCoreSchemas(observationStatuses: Set<String>): List<EventSchemaDefinition> = listOf(
@@ -129,6 +130,35 @@ class EventSchemaRegistry {
                 eventType = "speech.directive.dispatched",
                 supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
                 allowedStatuses = setOf("QUEUED", "STARTED", "INTERRUPTED", "COMPLETED", "CANCELLED", "EXPIRED"),
+                requiresValidity = false,
+            ),
+        )
+
+        private fun wp06VoiceSchemas(): List<EventSchemaDefinition> = listOf(
+            EventSchemaDefinition(
+                eventType = "voice.utterance.recognized",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf("RECOGNIZED", "PARTIAL", "NO_SPEECH", "PERMISSION_DENIED", "ERROR"),
+                requiresValidity = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "voice.dialogue.turn.completed",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf(
+                    "RESPONDED",
+                    "CLARIFICATION_REQUESTED",
+                    "INTERRUPTED",
+                    "CANCELLED",
+                    "EXPIRED_CONTEXT",
+                    "UNKNOWN_INTENT",
+                    "ERROR",
+                ),
+                requiresValidity = true,
+            ),
+            EventSchemaDefinition(
+                eventType = "voice.tts.status.changed",
+                supportedVersions = setOf(DEFAULT_SCHEMA_VERSION),
+                allowedStatuses = setOf("SPOKEN", "INTERRUPTED", "DEGRADED_FALLBACK", "UNAVAILABLE", "FAILED"),
                 requiresValidity = false,
             ),
         )

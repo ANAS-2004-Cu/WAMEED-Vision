@@ -125,10 +125,13 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
-    fun `features perception and spatial safety keep strict isolation and zero isSafe booleans`() {
-        val perceptionDir = moduleDir(":features:perception")
-        val safetyDir = moduleDir(":features:spatial-safety")
-        val forbiddenImports = listOf(
+    fun `features keep strict isolation and zero isSafe booleans`() {
+        val featureModules = listOf(
+            ":features:perception" to "com.wameed.vision.features.perception.",
+            ":features:spatial-safety" to "com.wameed.vision.features.spatialsafety.",
+            ":features:voice" to "com.wameed.vision.features.voice.",
+        )
+        val allForbiddenFeatureImports = listOf(
             "android.",
             "androidx.",
             "org.onnxruntime.",
@@ -137,18 +140,15 @@ class ArchitectureGuardrailTest {
             "com.wameed.vision.adapters.",
             "com.wameed.vision.features.spatialsafety.",
             "com.wameed.vision.features.perception.",
+            "com.wameed.vision.features.voice.",
         )
         val forbiddenTokens = listOf(
             "android.", "androidx.", "onnxruntime", "litert", "sherpa-onnx",
             "sqlcipher", "camerax", "androidx.room", ":adapters:",
         )
-        for ((name, dir) in listOf(":features:perception" to perceptionDir, ":features:spatial-safety" to safetyDir)) {
-            val ownPackagePrefix = if (name == ":features:perception") {
-                "com.wameed.vision.features.perception."
-            } else {
-                "com.wameed.vision.features.spatialsafety."
-            }
-            assertNoForbiddenImports(name, dir, forbiddenImports.filter { it != ownPackagePrefix })
+        for ((name, ownPackagePrefix) in featureModules) {
+            val dir = moduleDir(name)
+            assertNoForbiddenImports(name, dir, allForbiddenFeatureImports.filter { it != ownPackagePrefix })
             assertNoForbiddenBuildTokens(name, File(dir, "build.gradle.kts"), forbiddenTokens)
             val ktFiles = File(dir, "src/main/kotlin").walkTopDown().filter { it.isFile && it.extension == "kt" }
             for (kt in ktFiles) {
@@ -167,7 +167,7 @@ class ArchitectureGuardrailTest {
     }
 
     @Test
-    fun `module dependency graph matches WP-05 rules and has zero cycles`() {
+    fun `module dependency graph matches WP-06 rules and has zero cycles`() {
         val modules = parseIncludedModules(File(repoRoot, "settings.gradle.kts"))
         val expectedModules = setOf(
             ":app",
@@ -175,13 +175,14 @@ class ArchitectureGuardrailTest {
             ":adapters:ai-runtime",
             ":features:perception",
             ":features:spatial-safety",
+            ":features:voice",
             ":core:common",
             ":core:contracts",
             ":core:domain",
             ":core:coordination",
             ":core:application",
         )
-        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare only the 10 WP-05 modules")
+        assertEquals(expectedModules, modules.toSet(), "settings.gradle.kts must declare only the 11 WP-06 modules")
 
         val dependenciesByModule = modules.associateWith { module ->
             parseProjectDependencies(File(moduleDir(module), "build.gradle.kts"))
@@ -213,6 +214,10 @@ class ArchitectureGuardrailTest {
         assertEquals(
             setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination"),
             dependenciesByModule[":features:spatial-safety"],
+        )
+        assertEquals(
+            setOf(":core:common", ":core:contracts", ":core:domain", ":core:coordination"),
+            dependenciesByModule[":features:voice"],
         )
 
         assertNoCycles(dependenciesByModule)
