@@ -203,7 +203,8 @@ class FullSystemHardeningE2ETest {
             ),
         )
         assertEquals(ExecutionStatus.PARTIAL, voiceRes.executionStatus)
-        assertTrue(voiceRes.value?.degradedTts == true)
+        // Arabic speech no longer depends on the phone having a voice installed: the recorded clips provide it.
+        assertTrue(voiceRes.value?.degradedTts == false)
 
         val agentRes = app.agentCoordinator.handleQuery(
             AgentQueryCommand(sessionId, PROFILE.value, "هل الطريق قدامي آمن أمشي؟"),

@@ -1,11 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    tools:ignore="ButtonStyle"
     android:id="@+id/placeholderRoot"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
     android:contentDescription="@string/main_placeholder_content_description"
     android:importantForAccessibility="yes"
-    android:layoutDirection="locale"
+    android:layoutDirection="rtl"
     android:orientation="vertical">
 
     <!-- Persistent Top Safety & Status Header -->
@@ -153,17 +155,6 @@
                     android:textColor="#64D2FF"
                     android:textSize="12sp" />
 
-                <Button
-                    android:id="@+id/readTextOcrButton"
-                    style="?android:attr/buttonBarButtonStyle"
-                    android:layout_width="wrap_content"
-                    android:layout_height="wrap_content"
-                    android:backgroundTint="#22222A"
-                    android:contentDescription="@string/main_read_ocr_description"
-                    android:minHeight="48dp"
-                    android:text="@string/main_read_ocr_button"
-                    android:textColor="#FFFFFF"
-                    android:textSize="12sp" />
             </LinearLayout>
         </FrameLayout>
 
@@ -270,52 +261,73 @@
         android:orientation="vertical"
         android:padding="10dp">
 
+        <Button
+            android:id="@+id/pushToTalkButton"
+            android:layout_width="match_parent"
+            android:layout_height="120dp"
+            android:layout_margin="4dp"
+            android:backgroundTint="#0A84FF"
+            android:contentDescription="@string/main_push_to_talk_description"
+            android:text="@string/main_push_to_talk_button"
+            android:textColor="#FFFFFF"
+            android:textSize="30sp" />
+
         <LinearLayout
-            style="?android:attr/buttonBarStyle"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+
+            <Button
+                android:id="@+id/describeButton"
+                android:layout_width="0dp"
+                android:layout_height="76dp"
+                android:layout_margin="4dp"
+                android:layout_weight="1"
+                android:backgroundTint="#5E5CE6"
+                android:contentDescription="@string/main_describe_button"
+                android:text="@string/main_describe_button"
+                android:textColor="#FFFFFF"
+                android:textSize="20sp" />
+            <Button
+                android:id="@+id/readTextOcrButton"
+                android:layout_width="0dp"
+                android:layout_height="76dp"
+                android:layout_margin="4dp"
+                android:layout_weight="1"
+                android:backgroundTint="#3A3A44"
+                android:contentDescription="@string/main_read_ocr_description"
+                android:text="@string/main_read_ocr_button"
+                android:textColor="#FFFFFF"
+                android:textSize="20sp" />
+        </LinearLayout>
+
+        <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
             android:orientation="horizontal">
 
             <Button
                 android:id="@+id/startAwarenessButton"
-                style="?android:attr/buttonBarButtonStyle"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
+                android:layout_height="64dp"
+                android:layout_margin="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#30D158"
                 android:contentDescription="@string/main_start_awareness_description"
-                android:minHeight="48dp"
                 android:text="@string/main_start_awareness_button"
                 android:textColor="#000000"
-                android:textSize="12sp" />
-
-            <Button
-                android:id="@+id/pushToTalkButton"
-                style="?android:attr/buttonBarButtonStyle"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="6dp"
-                android:layout_weight="1.3"
-                android:backgroundTint="#0A84FF"
-                android:contentDescription="@string/main_push_to_talk_description"
-                android:minHeight="48dp"
-                android:text="@string/main_push_to_talk_button"
-                android:textColor="#FFFFFF"
-                android:textSize="12sp" />
-
+                android:textSize="20sp" />
             <Button
                 android:id="@+id/stopAwarenessButton"
-                style="?android:attr/buttonBarButtonStyle"
                 android:layout_width="0dp"
-                android:layout_height="wrap_content"
+                android:layout_height="64dp"
+                android:layout_margin="4dp"
                 android:layout_weight="1"
                 android:backgroundTint="#FF453A"
                 android:contentDescription="@string/main_stop_awareness_description"
-                android:minHeight="48dp"
                 android:text="@string/main_stop_awareness_button"
                 android:textColor="#FFFFFF"
-                android:textSize="12sp" />
+                android:textSize="20sp" />
         </LinearLayout>
 
         <LinearLayout

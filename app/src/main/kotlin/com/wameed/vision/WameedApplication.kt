@@ -193,6 +193,7 @@ class WameedApplication : Application() {
     lateinit var cameraXAdapter: CameraXSessionAdapter
         private set
     lateinit var offlineAsrAdapter: AndroidOfflineSpeechRecognizerAdapter
+    internal lateinit var speechListener: WhisperCommandListener
         private set
     internal lateinit var liveBridge: LivePipelineRuntimeBridge
         private set
@@ -537,9 +538,14 @@ class WameedApplication : Application() {
     }
 
     private fun wireVoicePipeline() {
-        val systemTts = AndroidSystemTtsAdapter(this, clock)
+        val voice = RecordedVoiceTtsAdapter(
+            VoiceClipCatalog.fromAssets(this),
+            ClipPlayer(this),
+            AndroidSystemTtsAdapter(this, clock),
+        )
+        speechListener = WhisperCommandListener(this).apply { preload() }
         val systemAsr = AndroidOfflineSpeechRecognizerAdapter(this, clock, idGenerator)
-        ttsEngine = systemTts
+        ttsEngine = voice
         offlineAsrAdapter = systemAsr
         val voicePipeline = VoiceInteractionPipeline(
             clock = clock,
@@ -548,7 +554,7 @@ class WameedApplication : Application() {
                 audioCaptureGateway = audioCaptureGateway,
                 vadEngine = OfflineReferenceVadAdapter(idGenerator),
                 asrEngine = systemAsr,
-                ttsEngine = systemTts,
+                ttsEngine = voice,
             ),
             collaborators = VoicePipelineCollaborators(
                 intentParser = RuleBasedMultilingualIntentParser(),

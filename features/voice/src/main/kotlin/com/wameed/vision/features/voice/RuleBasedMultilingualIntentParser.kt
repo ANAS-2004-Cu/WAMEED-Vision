@@ -117,8 +117,26 @@ class RuleBasedMultilingualIntentParser(
                 RuleMatch(DialogueIntentType.WHERE_AM_I_PLACE, emptyMap(), MEDIUM_HIGH_SCORE)
             matchesAnyPhrase(normalized, FIND_OBJECT_PHRASES) ->
                 RuleMatch(DialogueIntentType.FIND_PERSONAL_OBJECT, extractTargetSlots(tokens), HIGH_INTENT_SCORE)
-            else -> null
+            else -> findNearMiss(tokens)
         }
+    }
+
+    /**
+     * Speech recognisers often get one letter of a short command wrong. Only commands that merely read
+     * something out are matched this loosely.
+     */
+    private fun findNearMiss(tokens: List<String>): RuleMatch? = NEAR_MISS_WORDS.entries
+        .firstOrNull { (word, _) -> tokens.any { isOneEditApart(it, word) } }
+        ?.let { RuleMatch(it.value, emptyMap(), MEDIUM_HIGH_SCORE) }
+
+    private fun isOneEditApart(heard: String, word: String): Boolean {
+        val gap = heard.length - word.length
+        if (gap < -1 || gap > 1) return false
+        var same = 0
+        while (same < minOf(heard.length, word.length) && heard[same] == word[same]) same++
+        val heardRest = heard.drop(same + if (gap >= 0) 1 else 0)
+        val wordRest = word.drop(same + if (gap <= 0) 1 else 0)
+        return heardRest == wordRest
     }
 
     private fun extractCorrectionSlots(normalized: String): Map<String, String> {
@@ -234,12 +252,16 @@ class RuleBasedMultilingualIntentParser(
             "obstacle", "obstacles", "hazard", "hazards", "stairs", "anything ahead",
         )
         private val DESCRIBE_PHRASES = listOf(
-            "ايه اللي قدامي", "ايه قدامي", "اوصف", "صف لي", "ماذا امامي",
+            "ايه اللي قدامي", "ايه قدامي", "قدامي ايه", "شايف ايه", "اوصف", "صف لي", "ماذا امامي",
             "what is in front", "whats in front", "describe", "what do you see",
         )
         private val OCR_PHRASES = listOf(
-            "اقرا", "اقراء", "مكتوب ايه", "الورقه دي", "اقرا النص",
+            "اقرا", "اقري", "اقراء", "مكتوب ايه", "الورقه دي", "اقرا النص",
             "read this", "read text", "what does it say", "ocr",
+        )
+        private val NEAR_MISS_WORDS = mapOf(
+            "قدامي" to DialogueIntentType.DESCRIBE_ENVIRONMENT,
+            "المكتوب" to DialogueIntentType.READ_TEXT_OCR,
         )
         private val PERSON_PHRASES = listOf(
             "مين ده", "مين دي", "مين قدامي", "من هذا",

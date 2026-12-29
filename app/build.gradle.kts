@@ -62,6 +62,65 @@ tasks.register("provisionOfflineModels") {
     }
 }
 
+// On-device speech recognition (Whisper through sherpa-onnx), downloaded once and verified like the detector.
+val speechCacheDir = rootProject.layout.projectDirectory.dir(".gradle/wameed-models").asFile
+val sherpaVersion = "1.13.4"
+val sherpaRelease = "https://github.com/k2-fsa/sherpa-onnx/releases/download"
+val sherpaAar = layout.buildDirectory.file("speech/sherpa-onnx.aar")
+val whisperAssetDir = layout.projectDirectory.dir("src/main/assets/models/whisper").asFile
+
+fun verifiedDownload(url: String, sha256: String): File {
+    val target = File(speechCacheDir, url.substringAfterLast('/'))
+    if (target.exists() && sha256Hex(target) == sha256) return target
+    if (gradleIsOffline) throw GradleException("Offline build: verified file missing at ${target.absolutePath}")
+    target.parentFile.mkdirs()
+    val tmp = File(target.parentFile, target.name + ".tmp")
+    URI(url).toURL().openStream().use { input -> tmp.outputStream().use { input.copyTo(it) } }
+    val actual = sha256Hex(tmp)
+    if (actual != sha256) {
+        tmp.delete()
+        throw GradleException("SHA-256 mismatch for ${target.name}: expected=$sha256, actual=$actual")
+    }
+    tmp.copyTo(target, overwrite = true)
+    tmp.delete()
+    return target
+}
+
+tasks.register("provisionSpeech") {
+    group = "wameed"
+    description = "Provisions the SHA-256-verified sherpa-onnx library and Whisper model."
+    outputs.file(sherpaAar)
+    outputs.dir(whisperAssetDir)
+    doLast {
+        verifiedDownload(
+            "$sherpaRelease/v$sherpaVersion/sherpa-onnx-static-link-onnxruntime-$sherpaVersion.aar",
+            "dc5ac19a28dee3bffc5e5a5d50cb6afa977703fc4a7ee535a308506990fdd295",
+        ).copyTo(sherpaAar.get().asFile, overwrite = true)
+        val archive = verifiedDownload(
+            "$sherpaRelease/asr-models/sherpa-onnx-whisper-base.tar.bz2",
+            "911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de",
+        )
+        copy {
+            from(tarTree(resources.bzip2(archive))) {
+                include("**/base-encoder.int8.onnx", "**/base-decoder.int8.onnx", "**/base-tokens.txt")
+                eachFile { path = name }
+                includeEmptyDirs = false
+            }
+            into(whisperAssetDir)
+        }
+    }
+}
+
+tasks.named("preBuild").configure {
+    dependsOn("provisionSpeech")
+}
+
+tasks.matching {
+    (it.name.startsWith("merge") && it.name.endsWith("Assets")) || it.name.contains("lint", ignoreCase = true)
+}.configureEach {
+    dependsOn("provisionSpeech")
+}
+
 fun sha256Hex(file: File): String {
     val digest = MessageDigest.getInstance("SHA-256")
     file.inputStream().use { stream ->
@@ -89,7 +148,7 @@ android {
     namespace = "com.wameed.vision"
 
     androidResources {
-        noCompress += "tflite"
+        noCompress += listOf("tflite", "onnx", "ogg")
     }
 
     testOptions {
@@ -98,8 +157,13 @@ android {
 
     defaultConfig {
         applicationId = "com.wameed.vision"
-        versionCode = 1
-        versionName = "0.1.0"
+        versionCode = 2
+        versionName = "0.2.0"
+        ndk {
+            // Phones only; x86 ChromeOS would add another copy of the speech libraries.
+            //noinspection ChromeOsAbiSupport
+            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
+        }
     }
 
     buildTypes {
@@ -110,6 +174,7 @@ android {
 }
 
 dependencies {
+    implementation(files(sherpaAar).builtBy("provisionSpeech"))
     implementation(project(":core:common"))
     implementation(project(":core:contracts"))
     implementation(project(":core:domain"))

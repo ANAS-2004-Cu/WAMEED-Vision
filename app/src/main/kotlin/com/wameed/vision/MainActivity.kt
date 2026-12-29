@@ -19,7 +19,6 @@ import androidx.core.view.ViewCompat
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.lifecycleScope
 import androidx.lifecycle.repeatOnLifecycle
-import com.wameed.vision.core.application.VoiceTurnCommand
 import com.wameed.vision.core.common.AppResult
 import com.wameed.vision.core.common.SafetyDecisionState
 import com.wameed.vision.core.contracts.speech.SpeechPriorityClass
@@ -34,6 +33,7 @@ import kotlinx.coroutines.launch
 class MainActivity : ComponentActivity() {
 
     private lateinit var appShell: WameedApplication
+    private lateinit var voiceControls: VoiceControls
     private lateinit var statusView: TextView
     private lateinit var badgeView: TextView
     private lateinit var permissionBanner: LinearLayout
@@ -93,6 +93,7 @@ class MainActivity : ComponentActivity() {
 
         val resolvedApp = application as? WameedApplication ?: return
         appShell = resolvedApp
+        voiceControls = VoiceControls(this, appShell) { statusView.text = it }
         appShell.accessibilityStateHolder.selectScreenTab(ActiveScreenTab.LIVE_VISION)
         bindControls()
         observeUiState()
@@ -120,11 +121,12 @@ class MainActivity : ComponentActivity() {
         registerButton.setOnClickListener { handleRegisterPerson() }
         registerButton.visibility =
             if (appShell.liveBridge.faceHelper.identificationEnabled) View.VISIBLE else View.GONE
-        findViewById<Button>(R.id.readTextOcrButton).setOnClickListener {
-            appShell.liveBridge.triggerOnDemandOcr { summary ->
-                runOnUiThread { statusView.text = summary }
-            }
-        }
+        findViewById<Button>(R.id.readTextOcrButton).setOnClickListener { voiceControls.perform("READ_TEXT_OCR") }
+        findViewById<Button>(R.id.describeButton).setOnClickListener { voiceControls.perform("DESCRIBE_ENVIRONMENT") }
+        boundingBoxOverlay.onHoldAndDoubleTap(
+            onHold = ::handlePushToTalk,
+            onDoubleTap = { voiceControls.perform("READ_TEXT_OCR") },
+        )
         findViewById<Button>(R.id.restoreCameraFromOledButton).setOnClickListener {
             appShell.accessibilityStateHolder.selectScreenTab(ActiveScreenTab.LIVE_VISION)
         }
@@ -163,6 +165,7 @@ class MainActivity : ComponentActivity() {
             previewAttached = true
         }
         appShell.liveBridge.health.reset()
+        appShell.liveBridge.alertMemory.clear()
         reportedHealth = AwarenessHealth.STARTING
         val res = appShell.cameraSessionGateway.startSession(userInitiated = true)
         if (res is AppResult.Success) {
@@ -220,39 +223,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handlePushToTalk() {
-        if (!hasPermission(Manifest.permission.RECORD_AUDIO)) {
-            requestRequiredPermissions()
-            return
-        }
-        appShell.offlineAsrAdapter.startPushToTalkRecognition(
-            onRecognized = { transcript ->
-                val switchedTab = appShell.accessibilityStateHolder.handleVoiceScreenSwitchCommand(transcript)
-                if (switchedTab == null) {
-                    val sessionId = appShell.sessionEpochGuard.currentSessionId()
-                    val outcome = appShell.voiceInteractionOrchestrator.processVoiceTurn(
-                        VoiceTurnCommand(
-                            sessionId = sessionId,
-                            conversationId = appShell.idGenerator.nextCorrelationId(),
-                            chunkId = "ptt-${appShell.clock.monotonicMillis()}",
-                            captureTimeMonotonicMs = appShell.clock.monotonicMillis(),
-                            durationMs = PTT_DURATION_MS,
-                            userInitiated = true,
-                            transcriptSeedHint = transcript,
-                        ),
-                    )
-                    appShell.liveBridge.performVoiceIntent(
-                        intentName = outcome.value?.intentName ?: "UNKNOWN_INTENT",
-                        boxes = appShell.accessibilityStateHolder.uiState.value.detectedBoxes,
-                    ) { summary -> runOnUiThread { statusView.text = summary } }
-                }
-            },
-            onError = { err ->
-                runOnUiThread {
-                    appShell.liveBridge.announcer.say("مسمعتش كويس، جرب تاني", "I could not hear you")
-                    statusView.text = getString(R.string.main_fmt_voice_standby, err.errorCode)
-                }
-            },
-        )
+        if (hasPermission(Manifest.permission.RECORD_AUDIO)) voiceControls.listen() else requestRequiredPermissions()
     }
 
     private fun observeUiState() {
@@ -363,7 +334,6 @@ class MainActivity : ComponentActivity() {
     }
 
     companion object {
-        private const val PTT_DURATION_MS = 1_000L
         private const val HEALTH_POLL_MS = 1_000L
         private const val MIN_TOUCH_HEIGHT_PX = 96
     }
