@@ -3,13 +3,19 @@ package com.wameed.vision.adapters.android
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.graphics.Bitmap
+import android.graphics.Matrix
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Build
 import androidx.camera.core.CameraSelector
 import androidx.camera.core.ImageAnalysis
+import androidx.camera.core.ImageCapture
+import androidx.camera.core.ImageCaptureException
 import androidx.camera.core.ImageProxy
 import androidx.camera.core.Preview
+import androidx.camera.core.UseCase
+import androidx.camera.core.UseCaseGroup
 import androidx.camera.lifecycle.ProcessCameraProvider
 import androidx.camera.view.PreviewView
 import androidx.core.content.ContextCompat
@@ -66,6 +72,9 @@ internal interface CameraXAnalysisBinder {
     fun attachPreview(previewView: PreviewView) = Unit
 
     fun detachPreview() = Unit
+
+    /** One full-resolution upright photo, or null if the camera cannot provide it. */
+    fun takePhoto(onPhoto: (Bitmap?) -> Unit): Unit = onPhoto(null)
 
     fun unbindAll()
 }
@@ -184,6 +193,8 @@ internal class DefaultCameraXAnalysisBinder(
     @Volatile
     private var analysisUseCase: ImageAnalysis? = null
     @Volatile
+    private var stillUseCase: ImageCapture? = null
+    @Volatile
     private var previewSurfaceProvider: Preview.SurfaceProvider? = null
 
     override fun setLifecycleOwner(owner: LifecycleOwner?) {
@@ -246,15 +257,24 @@ internal class DefaultCameraXAnalysisBinder(
                     analysis.setAnalyzer(executor) { imageProxy -> onImageProxy(imageProxy) }
                     analysisUseCase = analysis
                     provider.unbindAll()
+                    val still = ImageCapture.Builder()
+                        .setCaptureMode(ImageCapture.CAPTURE_MODE_MAXIMIZE_QUALITY)
+                        .build()
                     val activeSurface = previewSurfaceProvider
+                    val useCases = mutableListOf<UseCase>(analysis)
                     if (activeSurface != null) {
-                        val preview = Preview.Builder().build().also {
+                        useCases += Preview.Builder().build().also {
                             it.surfaceProvider = activeSurface
                             previewUseCase = it
                         }
-                        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, analysis, preview)
-                    } else {
-                        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, analysis)
+                    }
+                    // Some cameras cannot run a photo stream next to the others; guidance matters more.
+                    stillUseCase = runCatching {
+                        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, group(useCases + still))
+                        still
+                    }.getOrElse {
+                        provider.bindToLifecycle(owner, CameraSelector.DEFAULT_BACK_CAMERA, group(useCases))
+                        null
                     }
                 }
             },
@@ -263,7 +283,38 @@ internal class DefaultCameraXAnalysisBinder(
         return AppResult.Success(Unit)
     }
 
+    private fun group(useCases: List<UseCase>): UseCaseGroup =
+        UseCaseGroup.Builder().apply { useCases.forEach { addUseCase(it) } }.build()
+
+    override fun takePhoto(onPhoto: (Bitmap?) -> Unit) {
+        val still = stillUseCase
+        val executor = analysisExecutor
+        if (still == null || executor == null) {
+            onPhoto(null)
+            return
+        }
+        still.takePicture(
+            executor,
+            object : ImageCapture.OnImageCapturedCallback() {
+                override fun onCaptureSuccess(image: ImageProxy) {
+                    onPhoto(image.use { runCatching { upright(it) }.getOrNull() })
+                }
+
+                override fun onError(exception: ImageCaptureException) {
+                    onPhoto(null)
+                }
+            },
+        )
+    }
+
+    private fun upright(image: ImageProxy): Bitmap {
+        val bitmap = image.toBitmap()
+        val rotation = Matrix().apply { postRotate(image.imageInfo.rotationDegrees.toFloat()) }
+        return Bitmap.createBitmap(bitmap, 0, 0, bitmap.width, bitmap.height, rotation, true)
+    }
+
     override fun unbindAll() {
+        stillUseCase = null
         runCatching {
             if (currentOwner != null) {
                 ProcessCameraProvider.getInstance(appContext).get().unbindAll()
@@ -306,6 +357,9 @@ class CameraXSessionAdapter internal constructor(
     private val sessionEpochGuard: AndroidSessionEpochGuard,
     private val config: CameraAdapterConfig,
 ) : CameraSessionGateway {
+
+    /** Takes one full-resolution photo for reading text; see [CameraXAnalysisBinder.takePhoto]. */
+    val takePhoto: ((Bitmap?) -> Unit) -> Unit get() = config.cameraBinder::takePhoto
 
     var onYuvFrameListener: ((ExtractedYuvPlaneData) -> Unit)? = null
 

@@ -1,7 +1,7 @@
 package com.wameed.vision
 
+import android.graphics.Bitmap
 import com.wameed.vision.adapters.airuntime.LiteRtObjectDetectorAdapter
-import com.wameed.vision.adapters.airuntime.MlKitOfflineOcrAdapter
 import com.wameed.vision.adapters.airuntime.YuvFrameGeometry
 import com.wameed.vision.adapters.airuntime.YuvFramePixels
 import com.wameed.vision.adapters.airuntime.roundConfidencePercent
@@ -17,7 +17,6 @@ import com.wameed.vision.core.common.SafetyDecisionState
 import com.wameed.vision.core.common.SessionId
 import com.wameed.vision.core.contracts.CoordinateFrame
 import com.wameed.vision.core.contracts.perception.HazardCategoryHint
-import com.wameed.vision.core.contracts.perception.OcrReadRequest
 import com.wameed.vision.core.contracts.perception.PerceptionBatchResult
 import com.wameed.vision.core.contracts.platform.CameraFrameMetadata
 import com.wameed.vision.core.contracts.platform.PixelFormatType
@@ -69,7 +68,8 @@ internal data class RuntimeBridgeDeps(
     val deviceResourceProfiler: DeviceResourceProfiler,
     val liteRtDetector: LiteRtObjectDetectorAdapter,
     val cpuFallbackAdapter: ServiceRuntimeAdapter,
-    val ocrAdapter: MlKitOfflineOcrAdapter,
+    val takePhoto: ((Bitmap?) -> Unit) -> Unit,
+    val documentReader: DocumentReader,
     val faceHelper: LiveConsentedFaceHelper,
     val ttsEngine: TtsEnginePort,
     val executionConsole: ExecutionSystemActivityConsole,
@@ -230,53 +230,35 @@ internal class LivePipelineRuntimeBridge(
         }
     }
 
-    /** Runs on a worker thread: ML Kit's blocking await throws when called from the main thread. */
+    /** Photographs what is in front of the camera and reads its Arabic and English text aloud. */
     fun triggerOnDemandOcr(onCompleted: (String) -> Unit) {
-        val sessionId = deps.contextStore.activeSessionId()
-        if (sessionId == null) {
+        if (deps.contextStore.activeSessionId() == null) {
             announcer.say("ابدأ المساعدة الأول", "Start awareness first")
             return
         }
-        ocrExecutor.execute { readVisibleText(sessionId, onCompleted) }
+        announcer.say("ثبت الموبايل قدام الكلام، بقرا", "Hold still, reading")
+        deps.takePhoto { photo ->
+            ocrExecutor.execute { readPhoto(photo, onCompleted) }
+        }
     }
 
-    private fun readVisibleText(sessionId: SessionId, onCompleted: (String) -> Unit) {
-        val nowMs = deps.clock.monotonicMillis()
-        val req = OcrReadRequest(
-            requestId = deps.idGenerator.nextOperationId(),
-            sessionId = sessionId,
-            bufferId = deps.idGenerator.nextBufferId(),
-            captureTimeMonotonicMs = nowMs,
-            requestedAtMonotonicMs = nowMs,
-        )
-        val result = deps.ocrAdapter.readText(req)
-        val read = (result as? AppResult.Success)?.value
-        if (read == null || read.isDegradedFallback) {
-            announcer.say("مقدرتش أقرا، جرب تاني", "I could not read, try again")
-            onCompleted("مقدرتش أقرا")
-            return
-        }
-        deps.executionConsole.record(
-            ExecutionActivityConsoleEntry(
-                correlationId = deps.idGenerator.nextCorrelationId(),
-                taskLabel = "OnDemandOCR(untrusted=${read.isUntrustedContent})",
-                toolId = "mlkit.offline_ocr",
-                dataSource = "camera_snapshot",
-                status = com.wameed.vision.core.common.ExecutionStatus.COMPLETED,
-                uncertaintyWarnings = read.validity.missingOrUncertainReasons,
-                occurredAtMonotonicMs = nowMs,
-            ),
-        )
-        val text = read.textContent
-        if (text.isBlank()) {
-            announcer.say(
-                "مش شايف كلام إنجليزي واضح. القراءة العربي لسه مش متاحة",
-                "No clear English text. Arabic reading is not available yet",
-            )
-            onCompleted("مش شايف كلام واضح")
-        } else {
-            announcer.say(text, text)
-            onCompleted(text)
+    private fun readPhoto(photo: Bitmap?, onCompleted: (String) -> Unit) {
+        val text = photo?.let { runCatching { deps.documentReader.read(it) }.getOrNull() }
+        when {
+            text == null -> {
+                announcer.say("مقدرتش أقرا، جرب تاني", "I could not read, try again")
+                onCompleted("مقدرتش أقرا")
+            }
+            text.isEmpty() -> {
+                announcer.say("مش شايف كلام واضح، قرب الورقة أو زود النور", "No clear text, move closer or add light")
+                onCompleted("مش شايف كلام واضح")
+            }
+            else -> {
+                if (!announcer.say(text, text)) {
+                    announcer.say("موبايلك مفيهوش صوت للغة دي", "This phone has no voice for that language")
+                }
+                onCompleted(text)
+            }
         }
     }
 

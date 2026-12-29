@@ -23,6 +23,7 @@ internal interface SystemTtsBackend {
     fun speak(text: String, utteranceId: String, flushQueue: Boolean): Boolean
     fun stop()
     fun shutdown()
+    fun isSpeaking(): Boolean = false
 }
 
 internal class RealAndroidTtsBackend(
@@ -57,11 +58,31 @@ internal class RealAndroidTtsBackend(
 
     override fun speak(text: String, utteranceId: String, flushQueue: Boolean): Boolean {
         val tts = engine
-        if (!ready || tts == null) return false
-        val queueMode = if (flushQueue) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
+        // Each script needs its own voice: an Arabic voice mangles English and the other way round.
+        if (!ready || tts == null || !runCatching { selectLanguageFor(tts, text) }.getOrDefault(false)) return false
+        var queueMode = if (flushQueue) TextToSpeech.QUEUE_FLUSH else TextToSpeech.QUEUE_ADD
         return runCatching {
-            tts.speak(text, queueMode, null, utteranceId) == TextToSpeech.SUCCESS
+            text.chunked(TextToSpeech.getMaxSpeechInputLength() - 1).all { chunk ->
+                val accepted = tts.speak(chunk, queueMode, null, utteranceId) == TextToSpeech.SUCCESS
+                queueMode = TextToSpeech.QUEUE_ADD
+                accepted
+            }
         }.getOrDefault(false)
+    }
+
+    override fun isSpeaking(): Boolean = runCatching { engine?.isSpeaking == true }.getOrDefault(false)
+
+    private fun selectLanguageFor(tts: TextToSpeech, text: String): Boolean {
+        val arabic = text.any { it in '\u0621'..'\u064A' }
+        val language = if (arabic) "ar" else "en"
+        if (tts.voice?.locale?.language == language) return true
+        val voice = runCatching { tts.voices }.getOrNull().orEmpty()
+            .firstOrNull { !it.isNetworkConnectionRequired && it.locale.language == language }
+        return if (voice != null) {
+            tts.setVoice(voice) == TextToSpeech.SUCCESS
+        } else {
+            tts.setLanguage(Locale(language)) >= TextToSpeech.LANG_AVAILABLE
+        }
     }
 
     override fun stop() {
@@ -143,6 +164,8 @@ class AndroidSystemTtsAdapter internal constructor(
     fun shutdown() {
         backend.shutdown()
     }
+
+    val isSpeaking: Boolean get() = backend.isSpeaking()
 
     override fun speak(directive: SpeechDirective): AppResult<TtsPlaybackOutcome> {
         val currentAvailability = _availabilityState.value

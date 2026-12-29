@@ -8,7 +8,7 @@ Usage: ARZ_ESPEAK_ROOT=<espeak build dir> python3 tools/generate_voice_clips.py 
 Needs: pip install torch numpy soundfile
 
 The committed clips had one extra step: sentences a recognizer misheard were re-rendered at other speeds and
-spellings and the clearest take was kept. Re-running this script replaces them with first takes.
+spellings and the clearest take was kept. Re-running this script keeps them; delete a clip to redo it.
 """
 import os
 import pathlib
@@ -44,13 +44,23 @@ def main():
 
     model = tvn.load(str(model_dir / "tiny-voca-neural-egyptian-code-switching.pt"))
     OUT.mkdir(parents=True, exist_ok=True)
+    # Sentences already recorded keep their take; only new ones are rendered and unused ones removed.
+    table = OUT / "index.tsv"
+    known = dict(line.split("\t") for line in table.read_text(encoding="utf-8").splitlines()) if table.exists() else {}
+    wanted = sentences()
+    kept = {text: name for text, name in known.items() if text in wanted and (OUT / name).exists()}
     for old in OUT.glob("*.ogg"):
-        old.unlink()
-    index = []
-    for number, text in enumerate(sentences()):
-        audio = np.asarray(tvn.speak(model, text + ".", "arzcs_male"), dtype=np.float32)
-        name = f"v{number:04d}.ogg"
-        sf.write(OUT / name, audio, 24000, format="OGG", subtype="VORBIS")
+        if old.name not in kept.values():
+            old.unlink()
+    index, number = [], 0
+    for text in wanted:
+        name = kept.get(text)
+        if name is None:
+            while (OUT / f"v{number:04d}.ogg").exists():
+                number += 1
+            name = f"v{number:04d}.ogg"
+            audio = np.asarray(tvn.speak(model, text + ".", "arzcs_male"), dtype=np.float32)
+            sf.write(OUT / name, audio, 24000, format="OGG", subtype="VORBIS")
         index.append(f"{text}\t{name}")
     (OUT / "index.tsv").write_text("\n".join(index) + "\n", encoding="utf-8")
     print(len(index), "clips")

@@ -97,6 +97,7 @@ internal class RecordedVoiceTtsAdapter(
     private val catalog: VoiceClipCatalog,
     private val player: ClipPlayer,
     private val system: TtsEnginePort,
+    private val isReading: () -> Boolean = { false },
 ) : TtsEnginePort {
     override val availabilityState: StateFlow<TtsAvailabilityState> =
         if (catalog.isEmpty) {
@@ -113,7 +114,8 @@ internal class RecordedVoiceTtsAdapter(
         val dialogue = directive.priorityClass == SpeechPriorityClass.USER_COMMAND_DIALOGUE
         return when {
             files == null -> system.speak(directive)
-            player.isBusy && !dialogue -> AppResult.Failure(busyError(directive))
+            // Routine alerts also wait while a page is being read aloud; critical ones stopped it above.
+            !dialogue && (player.isBusy || isReading()) -> AppResult.Failure(busyError(directive))
             else -> {
                 player.play(files)
                 AppResult.Success(

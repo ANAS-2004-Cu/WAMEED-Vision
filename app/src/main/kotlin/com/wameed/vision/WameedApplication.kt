@@ -6,7 +6,6 @@ import com.wameed.vision.adapters.airuntime.CpuReferenceRuntimeAdapter
 import com.wameed.vision.adapters.airuntime.DefaultModelResidencyManager
 import com.wameed.vision.adapters.airuntime.LiteRtObjectDetectorAdapter
 import com.wameed.vision.adapters.airuntime.MlKitOfflineFaceDetectorAdapter
-import com.wameed.vision.adapters.airuntime.MlKitOfflineOcrAdapter
 import com.wameed.vision.adapters.airuntime.ResilientServiceRuntimeOrchestrator
 import com.wameed.vision.adapters.airuntime.Sha256ModelIntegrityVerifier
 import com.wameed.vision.adapters.android.AndroidAudioCaptureAdapter
@@ -492,7 +491,6 @@ class WameedApplication : Application() {
         val profiler = AndroidDeviceResourceProfiler(this, clock)
         val cpuAdapter = CpuReferenceRuntimeAdapter(clock, idGenerator)
         val liteRtAdapter = LiteRtObjectDetectorAdapter(this, clock, idGenerator, verifier)
-        val ocrAdapter = MlKitOfflineOcrAdapter(clock, { liteRtAdapter.latestStagedFrame() })
         val faceDetector = MlKitOfflineFaceDetectorAdapter(clock, { liteRtAdapter.latestStagedFrame() })
         val faceHelper = LiveConsentedFaceHelper(
             clock = clock,
@@ -526,7 +524,8 @@ class WameedApplication : Application() {
                 deviceResourceProfiler = profiler,
                 liteRtDetector = liteRtAdapter,
                 cpuFallbackAdapter = cpuAdapter,
-                ocrAdapter = ocrAdapter,
+                takePhoto = cameraXAdapter.takePhoto,
+                documentReader = DocumentReader(this),
                 faceHelper = faceHelper,
                 ttsEngine = ttsEngine,
                 executionConsole = executionConsole,
@@ -538,10 +537,12 @@ class WameedApplication : Application() {
     }
 
     private fun wireVoicePipeline() {
+        val phoneVoice = AndroidSystemTtsAdapter(this, clock)
         val voice = RecordedVoiceTtsAdapter(
             VoiceClipCatalog.fromAssets(this),
             ClipPlayer(this),
-            AndroidSystemTtsAdapter(this, clock),
+            phoneVoice,
+            isReading = { phoneVoice.isSpeaking },
         )
         speechListener = WhisperCommandListener(this).apply { preload() }
         val systemAsr = AndroidOfflineSpeechRecognizerAdapter(this, clock, idGenerator)

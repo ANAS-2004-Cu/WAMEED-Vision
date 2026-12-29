@@ -111,14 +111,33 @@ tasks.register("provisionSpeech") {
     }
 }
 
+// Arabic and English reading data for Tesseract.
+val ocrAssetDir = layout.projectDirectory.dir("src/main/assets/tessdata").asFile
+val tessdataUrl = "https://raw.githubusercontent.com/tesseract-ocr/tessdata_fast/4.1.0"
+
+tasks.register("provisionOcr") {
+    group = "wameed"
+    description = "Provisions the SHA-256-verified Tesseract language data."
+    outputs.dir(ocrAssetDir)
+    doLast {
+        mapOf(
+            "ara" to "e3206d3dc87fd50c24a0fb9f01838615911d25168f4e64415244b67d2bb3e729",
+            "eng" to "7d4322bd2a7749724879683fc3912cb542f19906c83bcc1a52132556427170b2",
+        ).forEach { (language, sha) ->
+            val name = "$language.traineddata"
+            verifiedDownload("$tessdataUrl/$name", sha).copyTo(File(ocrAssetDir, name), overwrite = true)
+        }
+    }
+}
+
 tasks.named("preBuild").configure {
-    dependsOn("provisionSpeech")
+    dependsOn("provisionSpeech", "provisionOcr")
 }
 
 tasks.matching {
     (it.name.startsWith("merge") && it.name.endsWith("Assets")) || it.name.contains("lint", ignoreCase = true)
 }.configureEach {
-    dependsOn("provisionSpeech")
+    dependsOn("provisionSpeech", "provisionOcr")
 }
 
 fun sha256Hex(file: File): String {
@@ -157,8 +176,8 @@ android {
 
     defaultConfig {
         applicationId = "com.wameed.vision"
-        versionCode = 3
-        versionName = "0.3.0"
+        versionCode = 4
+        versionName = "0.4.0"
         ndk {
             // Phones only; x86 ChromeOS would add another copy of the speech libraries.
             //noinspection ChromeOsAbiSupport
@@ -175,6 +194,7 @@ android {
 
 dependencies {
     implementation(files(sherpaAar).builtBy("provisionSpeech"))
+    implementation(libs.tesseract4android)
     implementation(project(":core:common"))
     implementation(project(":core:contracts"))
     implementation(project(":core:domain"))
