@@ -119,7 +119,7 @@ class MainActivity : ComponentActivity() {
         val registerButton = findViewById<Button>(R.id.registerPersonButton)
         registerButton.setOnClickListener { handleRegisterPerson() }
         registerButton.visibility =
-            if (appShell.liveBridge.faceIdentificationEnabled) View.VISIBLE else View.GONE
+            if (appShell.liveBridge.faceHelper.identificationEnabled) View.VISIBLE else View.GONE
         findViewById<Button>(R.id.readTextOcrButton).setOnClickListener {
             appShell.liveBridge.triggerOnDemandOcr { summary ->
                 runOnUiThread { statusView.text = summary }
@@ -338,7 +338,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun handleRegisterPerson() {
-        if (!appShell.liveBridge.hasCandidateFace()) {
+        if (!appShell.liveBridge.faceHelper.hasCandidateFace()) {
             statusView.text = getString(R.string.main_no_face_in_frame)
             return
         }
@@ -351,7 +351,8 @@ class MainActivity : ComponentActivity() {
             .setMessage(R.string.main_consent_dialog_message)
             .setView(nameInput)
             .setPositiveButton(R.string.main_consent_confirm_button) { _, _ ->
-                when (val res = appShell.liveBridge.registerLatestDetectedFace(nameInput.text.toString())) {
+                val name = nameInput.text.toString()
+                when (val res = appShell.liveBridge.faceHelper.registerLatestFaceWithConsent(name)) {
                     is AppResult.Success -> statusView.text = getString(R.string.main_fmt_person_registered, res.value)
                     is AppResult.Failure ->
                         statusView.text = getString(R.string.main_fmt_person_register_failed, res.error.errorCode)

@@ -85,7 +85,7 @@ internal class LivePipelineRuntimeBridge(
 ) {
     val health = AwarenessHealthMonitor(deps.clock)
     val announcer = SpokenAnnouncer(deps.ttsEngine, deps.clock, deps.idGenerator)
-    val faceIdentificationEnabled: Boolean get() = deps.faceHelper.identificationEnabled
+    val faceHelper: LiveConsentedFaceHelper get() = deps.faceHelper
     private val latestAlertRef = AtomicReference<SafetyAlertDirective?>(null)
     private val ocrExecutor = Executors.newSingleThreadExecutor { task ->
         Thread(task, "wameed-ocr").apply { isDaemon = true }
@@ -230,11 +230,6 @@ internal class LivePipelineRuntimeBridge(
             processingBusy.set(false)
         }
     }
-
-    fun hasCandidateFace(): Boolean = deps.faceHelper.hasCandidateFace()
-
-    fun registerLatestDetectedFace(displayName: String): AppResult<String> =
-        deps.faceHelper.registerLatestFaceWithConsent(displayName)
 
     /** Runs on a worker thread: ML Kit's blocking await throws when called from the main thread. */
     fun triggerOnDemandOcr(onCompleted: (String) -> Unit) {
@@ -383,34 +378,23 @@ internal class LivePipelineRuntimeBridge(
     }
 
     private fun maybeSpeakSafetyDirective() {
-        val alert = latestAlertRef.get()
         val directive = deps.speechPolicy.activeDirective().value
-        val isHazardAlert = alert?.decisionState == SafetyDecisionState.HAZARD_DETECTED ||
-            alert?.decisionState == SafetyDecisionState.POTENTIAL_HAZARD
-        if (alert == null || !isHazardAlert || directive?.deduplicationKey != alert.userGuidanceKey) return
+        val alert = latestAlertRef.get()?.takeIf {
+            (
+                it.decisionState == SafetyDecisionState.HAZARD_DETECTED ||
+                    it.decisionState == SafetyDecisionState.POTENTIAL_HAZARD
+                ) && it.userGuidanceKey == directive?.deduplicationKey
+        }
+        val candidate = latestSpatialRef.get()?.hazardCandidates
+            ?.firstOrNull { it.candidateId == alert?.primaryCandidateId }
+        if (directive == null || candidate == null) return
 
         val nowMs = deps.clock.monotonicMillis()
         val sameKey = lastSafetyKeyRef.get() == directive.deduplicationKey
-        if (sameKey && nowMs - lastSafetySpokenMsRef.get() < SPEECH_COOLDOWN_MS) return
-
-        val candidate = latestSpatialRef.get()?.hazardCandidates
-            ?.firstOrNull { it.candidateId == alert.primaryCandidateId } ?: return
-        if (speakViaTts(deps, directive.copy(textPayload = hazardSentence(candidate)))) {
+        val coolingDown = sameKey && nowMs - lastSafetySpokenMsRef.get() < SPEECH_COOLDOWN_MS
+        if (!coolingDown && speakViaTts(deps, directive.copy(textPayload = hazardSentence(deps, candidate)))) {
             lastSafetySpokenMsRef.set(nowMs)
             lastSafetyKeyRef.set(directive.deduplicationKey)
-        }
-    }
-
-    /** Names the object that actually triggered the alert, not merely the first box on screen. */
-    private fun hazardSentence(candidate: SpatialHazardCandidate): String {
-        val batch = deps.contextStore.getContext(LivePerceptionPipeline.CONTEXT_KEY_PERCEPTION_BATCH)
-            ?.value as? PerceptionBatchResult
-        val label = batch?.detections
-            ?.firstOrNull { "cand-${it.observationId}" == candidate.candidateId }?.label.orEmpty()
-        return if (deps.ttsEngine.availabilityState.value == TtsAvailabilityState.READY_VERIFIED_OFFLINE) {
-            LiveDistanceAndSpeechFormatter.buildArabicSafetyAlert(candidate, label)
-        } else {
-            LiveDistanceAndSpeechFormatter.buildEnglishSafetyAlert(candidate, label)
         }
     }
 
@@ -466,7 +450,6 @@ internal class LivePipelineRuntimeBridge(
         private const val FRAME_DEADLINE_MS = 1_500L
         private const val SPEECH_COOLDOWN_MS = 4_000L
         private const val FACE_SPEECH_COOLDOWN_MS = 5_000L
-        private const val COOLDOWN_BUCKET_MS = 1_000L
         private const val CONSOLE_SAMPLE_STRIDE = 3L
         private const val LITERT_THREAD_BUDGET = 2
         private const val SHORT_HASH_LEN = 12
@@ -504,6 +487,19 @@ private fun AppResult<RuntimeInferenceOutput>.degraded(reason: String): AppResul
         is AppResult.Success -> AppResult.Success(value.copy(isDegradedFallback = true, fallbackReasonCode = reason))
         is AppResult.Failure -> this
     }
+
+/** Names the object that actually triggered the alert, not merely the first box on screen. */
+private fun hazardSentence(deps: RuntimeBridgeDeps, candidate: SpatialHazardCandidate): String {
+    val batch = deps.contextStore.getContext(LivePerceptionPipeline.CONTEXT_KEY_PERCEPTION_BATCH)
+        ?.value as? PerceptionBatchResult
+    val label = batch?.detections
+        ?.firstOrNull { "cand-${it.observationId}" == candidate.candidateId }?.label.orEmpty()
+    return if (deps.ttsEngine.availabilityState.value == TtsAvailabilityState.READY_VERIFIED_OFFLINE) {
+        LiveDistanceAndSpeechFormatter.buildArabicSafetyAlert(candidate, label)
+    } else {
+        LiveDistanceAndSpeechFormatter.buildEnglishSafetyAlert(candidate, label)
+    }
+}
 
 private fun speakViaTts(deps: RuntimeBridgeDeps, directive: SpeechDirective): Boolean {
     val availability = deps.ttsEngine.availabilityState.value

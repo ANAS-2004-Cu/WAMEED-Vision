@@ -203,8 +203,7 @@ internal class LiveConsentedFaceHelper(
     fun hasCandidateFace(): Boolean = latestFaceRef.get() != null
 
     fun detectAndMatchFaces(sessionId: SessionId): List<DetectedBoxUiModel> {
-        if (!identificationEnabled) return emptyList()
-        val detectedRes = faceDetector()
+        val detectedRes = if (identificationEnabled) faceDetector() else null
         if (detectedRes !is AppResult.Success || detectedRes.value.isEmpty()) {
             return emptyList()
         }

@@ -1,10 +1,8 @@
 package com.wameed.vision
 
 import androidx.test.core.app.ApplicationProvider
-import com.wameed.vision.core.application.AwarenessFrameCommand
 import com.wameed.vision.core.application.NavigationGuidanceCommand
 import com.wameed.vision.core.common.AppResult
-import com.wameed.vision.core.common.BufferId
 import com.wameed.vision.core.common.EventId
 import com.wameed.vision.core.common.EvidenceCompleteness
 import com.wameed.vision.core.common.EvidenceReference
@@ -13,8 +11,6 @@ import com.wameed.vision.core.common.ExecutionStatus
 import com.wameed.vision.core.common.Freshness
 import com.wameed.vision.core.common.HazardSeverity
 import com.wameed.vision.core.common.SafetyDecisionState
-import com.wameed.vision.core.contracts.BufferDescriptor
-import com.wameed.vision.core.contracts.BufferPoolKind
 import com.wameed.vision.core.contracts.CoordinateFrame
 import com.wameed.vision.core.contracts.memory.Landmark
 import com.wameed.vision.core.contracts.memory.Place
@@ -47,7 +43,7 @@ class NavigationAndSafetyAppIntegrationTest {
         val app = ApplicationProvider.getApplicationContext<WameedApplication>()
         val sessionId = app.sessionEpochGuard.currentSessionId()
         app.contextStore.startSession(sessionId)
-        runClearAwarenessFrame(app, sessionId)
+        recordClearObservation(app, sessionId)
 
         val place = buildSimplePlace(app.clock.wallClockMillis())
         val clearRes = app.indoorNavigationService.evaluateGuidance(
@@ -96,26 +92,29 @@ class NavigationAndSafetyAppIntegrationTest {
         assertFalse(orchRes.value?.safetyApproved ?: true)
     }
 
-    private fun runClearAwarenessFrame(
+    /** The host has no detector model, so a valid clear observation is recorded directly. */
+    private fun recordClearObservation(
         app: WameedApplication,
         sessionId: com.wameed.vision.core.common.SessionId,
     ) {
         val nowMs = app.clock.monotonicMillis()
-        val bufId = BufferId("nav-safety-frame-1")
-        app.bufferLeaseManager.allocate(
-            BufferDescriptor(
-                bufferId = bufId,
-                sessionId = sessionId,
-                poolKind = BufferPoolKind.LIVE_FRAME,
-                byteSize = FRAME_BYTES,
-                captureTimeMonotonicMs = nowMs,
+        app.contextStore.recordSafetyDecision(
+            sessionId = sessionId,
+            sourceId = "test.safety",
+            sourceSequence = 1L,
+            record = SafetyDecisionRecord(
+                decisionState = SafetyDecisionState.NO_HAZARD_OBSERVED_IN_VALID_REGION,
+                severity = null,
+                evidenceRefs = listOf(EvidenceReference(EventId("ev-clear"), "test.safety", nowMs)),
+                reasonCodes = listOf("NO_HAZARD_OBSERVED_IN_VALID_REGION"),
+                validity = EvidenceValidity(
+                    Freshness.FRESH,
+                    EvidenceCompleteness.COMPLETE,
+                    nowMs,
+                    nowMs + FRAME_TTL_MS,
+                ),
                 validUntilMonotonicMs = nowMs + FRAME_TTL_MS,
-                sourceSequence = 1L,
             ),
-        )
-        app.bufferLeaseManager.publish(bufId)
-        app.liveAwarenessCoordinator.processLiveFrame(
-            AwarenessFrameCommand(sessionId, bufId, 1L, nowMs, nowMs + FRAME_TTL_MS),
         )
     }
 
@@ -153,7 +152,6 @@ class NavigationAndSafetyAppIntegrationTest {
 
     companion object {
         private val PROFILE = UserProfileId("wp08-app-user")
-        private const val FRAME_BYTES = 1024L
         private const val FRAME_TTL_MS = 2_000L
         private const val HAZARD_SEQ = 2L
     }

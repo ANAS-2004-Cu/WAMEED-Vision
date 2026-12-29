@@ -39,7 +39,7 @@ class PrioritySpeechPolicyDispatcher(
     override fun submit(directive: SpeechDirective): AppResult<SpeechMessageState> {
         val nowMs = clock.monotonicMillis()
         synchronized(lock) {
-            releaseExpiredActive(nowMs)
+            promoteNextQueued(nowMs)
             return when {
                 isExpired(directive, nowMs) -> recordState(directive.messageId, SpeechMessageState.EXPIRED)
                 isSuppressedDuplicate(directive, nowMs) ->
@@ -63,7 +63,7 @@ class PrioritySpeechPolicyDispatcher(
             )
         } else {
             synchronized(lock) {
-                releaseExpiredActive(nowMs)
+                promoteNextQueued(nowMs)
                 when {
                     isExpired(alertDirective, nowMs) ->
                         recordState(alertDirective.messageId, SpeechMessageState.EXPIRED)
@@ -143,17 +143,12 @@ class PrioritySpeechPolicyDispatcher(
         return recordState(directive.messageId, SpeechMessageState.STARTED)
     }
 
-    /** An expired directive must never keep blocking newer speech when no completion callback arrives. */
-    private fun releaseExpiredActive(nowMs: Long) {
-        val current = active ?: return
-        if (isExpired(current, nowMs)) {
-            states[current.messageId] = SpeechMessageState.EXPIRED
-            active = null
-            promoteNextQueued(nowMs)
-        }
-    }
-
     private fun promoteNextQueued(nowMs: Long) {
+        // An expired directive must never keep blocking newer speech when no completion callback arrives.
+        active?.takeIf { isExpired(it, nowMs) }?.let { expired ->
+            states[expired.messageId] = SpeechMessageState.EXPIRED
+            active = null
+        }
         if (active != null) return
         queue.sortWith(
             compareBy<SpeechDirective> { it.priorityClass.ordinal }
