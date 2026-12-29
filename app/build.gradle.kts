@@ -23,14 +23,11 @@ tasks.register("provisionOfflineModels") {
         modelCacheFile.parentFile.mkdirs()
         if (!modelCacheFile.exists() || sha256Hex(modelCacheFile) != offlineModelExpectedSha256) {
             if (gradleIsOffline) {
-                logger.warn(
-                    "Offline build: cached model missing or checksum mismatch at ${modelCacheFile.absolutePath}; " +
-                        "skipping download (CPU reference fallback stays active for host tests).",
+                modelAssetFile.delete()
+                throw GradleException(
+                    "Offline build: verified model missing at ${modelCacheFile.absolutePath}. " +
+                        "Run once online so the APK is never packaged without its detector.",
                 )
-                if (modelAssetFile.exists() && sha256Hex(modelAssetFile) != offlineModelExpectedSha256) {
-                    modelAssetFile.delete()
-                }
-                return@doLast
             }
 
             val tmpFile = File(modelCacheFile.parentFile, "efficientdet_lite0.tflite.tmp")

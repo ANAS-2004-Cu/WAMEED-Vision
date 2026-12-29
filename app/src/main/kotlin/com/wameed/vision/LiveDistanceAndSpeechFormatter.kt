@@ -119,38 +119,37 @@ internal object LiveDistanceAndSpeechFormatter {
         RelativeDirection.UNKNOWN_DIRECTION -> "غير محدد"
     }
 
-    fun arabicObjectLabel(rawLabel: String): String = when (rawLabel.lowercase()) {
-        "person" -> "شخص"
-        "chair" -> "كرسي"
-        "couch" -> "كنبة"
-        "bed" -> "سرير"
-        "dining table" -> "ترابيزة"
-        "door" -> "باب"
-        "bottle" -> "زجاجة"
-        "cup" -> "كوب"
-        "laptop" -> "لابتوب"
-        "cell phone" -> "موبايل"
-        "tv" -> "شاشة"
-        "car", "bus", "truck", "motorcycle", "bicycle" -> "مركبة"
-        else -> rawLabel
-    }
+    private val arabicLabels = mapOf(
+        "person" to "شخص", "chair" to "كرسي", "couch" to "كنبة", "bed" to "سرير",
+        "dining table" to "ترابيزة", "door" to "باب", "bottle" to "زجاجة", "cup" to "كوباية",
+        "laptop" to "لابتوب", "cell phone" to "موبايل", "tv" to "شاشة", "car" to "عربية",
+        "bus" to "أتوبيس", "truck" to "عربية نقل", "motorcycle" to "موتوسيكل", "bicycle" to "عجلة",
+        "bench" to "دكة", "potted plant" to "زرعة", "dog" to "كلب", "cat" to "قطة",
+        "backpack" to "شنطة", "suitcase" to "شنطة سفر", "handbag" to "شنطة إيد",
+        "refrigerator" to "تلاجة", "toilet" to "تواليت", "sink" to "حوض",
+        "fire hydrant" to "حنفية حريق", "stop sign" to "يافطة", "traffic light" to "إشارة مرور",
+    )
 
+    /** An unnamed or unmapped detection is still worth a warning, so it is spoken as a plain obstacle. */
+    fun arabicObjectLabel(rawLabel: String): String = arabicLabels[rawLabel.lowercase()] ?: "عائق"
+
+    // Spoken alerts deliberately carry no distance figure: box height cannot measure metres.
     fun buildArabicSafetyAlert(candidate: SpatialHazardCandidate, rawLabel: String): String {
-        val arabicObj = arabicObjectLabel(rawLabel)
-        val arabicDir = arabicDirection(candidate.direction)
         val proxWord = when (candidate.proximityBand) {
             ProximityBand.IMMEDIATE_CONTACT_RISK -> "قريب جداً"
             ProximityBand.NEAR -> "قريب"
             else -> ""
         }
-        val distNote = candidate.depthEstimate.let { est ->
-            if (est is com.wameed.vision.core.common.DepthEstimate.Relative) {
-                estimateRelativeDistanceArabic(candidate.proximityBand, est.relativeScore.toFloat())
-            } else {
-                ""
-            }
-        }
-        return listOf(arabicObj, arabicDir, proxWord, distNote).filter { it.isNotBlank() }.joinToString(" ")
+        return listOf(arabicObjectLabel(rawLabel), arabicDirection(candidate.direction), proxWord)
+            .filter { it.isNotBlank() }
+            .joinToString(" ")
+    }
+
+    fun buildEnglishSafetyAlert(candidate: SpatialHazardCandidate, rawLabel: String): String {
+        val name = rawLabel.takeUnless { it.isBlank() || it == "object" } ?: "obstacle"
+        val direction = candidate.direction.name.lowercase().replace('_', ' ')
+        val close = if (candidate.proximityBand == ProximityBand.IMMEDIATE_CONTACT_RISK) "very close" else "close"
+        return "$name $direction $close"
     }
 
     private const val MIN_HEIGHT = 0.05f
@@ -178,7 +177,12 @@ internal class LiveConsentedFaceHelper(
     private val faceDetector: () -> AppResult<List<OfflineFaceObservation>>,
     private val peopleMemory: PeopleMemoryPort,
     private val consentRegistry: ConsentRegistryPort,
+    val identificationEnabled: Boolean = true,
 ) {
+    /*
+     * The ML Kit descriptor is landmark geometry, not a face embedding: strangers score almost as high as the
+     * registered person. Naming people is disabled for the camera until a real embedding model is integrated.
+     */
     constructor(
         clock: Clock,
         idGenerator: IdGenerator,
@@ -191,6 +195,7 @@ internal class LiveConsentedFaceHelper(
         faceDetector = { faceAdapter.detectFaces() },
         peopleMemory = peopleMemory,
         consentRegistry = consentRegistry,
+        identificationEnabled = false,
     )
 
     private val latestFaceRef = AtomicReference<OfflineFaceObservation?>(null)
@@ -198,6 +203,7 @@ internal class LiveConsentedFaceHelper(
     fun hasCandidateFace(): Boolean = latestFaceRef.get() != null
 
     fun detectAndMatchFaces(sessionId: SessionId): List<DetectedBoxUiModel> {
+        if (!identificationEnabled) return emptyList()
         val detectedRes = faceDetector()
         if (detectedRes !is AppResult.Success || detectedRes.value.isEmpty()) {
             return emptyList()

@@ -180,4 +180,56 @@ class SafetySupervisorAndSpatialReasoningTest {
         val directive = (supervisor.evaluate(assessment, CorrelationId("c-cfl")) as AppResult.Success).value
         assertEquals(SafetyDecisionState.CONFLICTING_EVIDENCE, directive.decisionState)
     }
+
+    @Test
+    fun `distant or off-path objects stay silent and a finished alert does not block later speech`() {
+        val clock = FakeClock(initialMonotonicMs = 1_000L)
+        val ids = DeterministicIdGenerator("quiet")
+        val sessionId = ids.nextSessionId()
+        val contextStore = DefaultContextStore(clock).also { it.startSession(sessionId) }
+        val speechPolicy = PrioritySpeechPolicyDispatcher(clock)
+        val reasoning = DefaultSpatialReasoningService(clock, ids)
+        val supervisor = DefaultSafetySupervisor(clock, ids, contextStore, speechPolicy)
+
+        fun chair(id: String, box: NormalizedBoundingBox) = DetectedObjectObservation(
+            observationId = id,
+            label = "chair",
+            categoryHint = HazardCategoryHint.GENERAL_OBSTACLE,
+            confidence = DomainConfidence(ConfidenceEvidenceType.OBJECT_DETECTION, 0.90, calibrated = true),
+            boundingBox = box,
+            captureTimeMonotonicMs = 1_000L,
+            sourceSequence = 1L,
+        )
+        val batch = batchWith(
+            ids, sessionId, 1L,
+            EvidenceValidity(Freshness.FRESH, EvidenceCompleteness.COMPLETE, 1_000L, 1_500L),
+            listOf(
+                chair("far", NormalizedBoundingBox(0.45f, 0.40f, 0.55f, 0.55f)),
+                chair("side", NormalizedBoundingBox(0.00f, 0.20f, 0.20f, 0.80f)),
+                chair("small-low", NormalizedBoundingBox(0.45f, 0.90f, 0.55f, 0.98f)),
+            ),
+        )
+        val assessment = (reasoning.assess(batch) as AppResult.Success).value
+        val directive = (supervisor.evaluate(assessment, CorrelationId("c-q")) as AppResult.Success).value
+
+        assertEquals(SafetyDecisionState.NO_HAZARD_OBSERVED_IN_VALID_REGION, directive.decisionState)
+        assertNull(speechPolicy.activeDirective().value)
+
+        fun speech(key: String, validUntil: Long) = SpeechDirective(
+            messageId = ids.nextOperationId(),
+            correlationId = CorrelationId(key),
+            priorityClass = SpeechPriorityClass.CRITICAL_SAFETY_ALERT,
+            interruptible = false,
+            deduplicationKey = key,
+            textPayload = key,
+            createdAtMonotonicMs = clock.monotonicMillis(),
+            validUntilMonotonicMs = validUntil,
+        )
+        speechPolicy.submit(speech("first", 1_200L))
+        clock.advanceBy(500L)
+        val later = speech("later", 3_000L).copy(priorityClass = SpeechPriorityClass.HIGH_PRIORITY_SAFETY_UPDATE)
+        speechPolicy.submit(later)
+
+        assertEquals(later.messageId, speechPolicy.activeDirective().value?.messageId)
+    }
 }

@@ -10,6 +10,7 @@ import com.wameed.vision.core.domain.SafetyDecisionRecord
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.update
 
 /**
  * Supported accessible interaction surfaces (`Phase 2`, Sec. 12).
@@ -167,7 +168,7 @@ data class AccessibilityUiState(
     val alertBanner: AccessibleAlertBannerState = AccessibleAlertBannerState(
         decisionState = SafetyDecisionState.INSUFFICIENT_EVIDENCE,
         severity = null,
-        headline = "Awareness standby; environment unassessed.",
+        headline = "جاهز، لسه مبدأتش أشوف",
         symbolTag = "STANDBY_UNCERTAIN",
     ),
     val detectedBoxes: List<DetectedBoxUiModel> = emptyList(),
@@ -188,36 +189,46 @@ class WameedAccessibilityStateHolder(
     val uiState: StateFlow<AccessibilityUiState> = _uiState.asStateFlow()
 
     fun setInteractionMode(mode: InteractionSurfaceMode) {
-        _uiState.value = _uiState.value.copy(
-            mode = mode,
-            latestTalkBackAnnouncement = "Interaction mode set to ${mode.name}",
-        )
+        _uiState.update { current ->
+            current.copy(
+                mode = mode,
+                latestTalkBackAnnouncement = "Interaction mode set to ${mode.name}",
+            )
+        }
     }
 
     fun setArabicRtlLocale(isArabicRtl: Boolean) {
-        _uiState.value = _uiState.value.copy(
-            isRtlLayout = isArabicRtl,
-            latestTalkBackAnnouncement = if (isArabicRtl) "Arabic RTL active" else "English LTR active",
-        )
+        _uiState.update { current ->
+            current.copy(
+                isRtlLayout = isArabicRtl,
+                latestTalkBackAnnouncement = if (isArabicRtl) "Arabic RTL active" else "English LTR active",
+            )
+        }
     }
 
     fun setSpeechRate(multiplier: Float) {
         val bounded = multiplier.coerceIn(MIN_SPEECH_RATE, MAX_SPEECH_RATE)
-        _uiState.value = _uiState.value.copy(speechRateMultiplier = bounded)
+        _uiState.update { current ->
+            current.copy(speechRateMultiplier = bounded)
+        }
     }
 
     fun startActiveAwareness() {
-        _uiState.value = _uiState.value.copy(
-            activeAwarenessRunning = true,
-            latestTalkBackAnnouncement = "Active Awareness started",
-        )
+        _uiState.update { current ->
+            current.copy(
+                activeAwarenessRunning = true,
+                latestTalkBackAnnouncement = "Active Awareness started",
+            )
+        }
     }
 
     fun stopActiveAwareness() {
-        _uiState.value = _uiState.value.copy(
-            activeAwarenessRunning = false,
-            latestTalkBackAnnouncement = "Active Awareness stopped",
-        )
+        _uiState.update { current ->
+            current.copy(
+                activeAwarenessRunning = false,
+                latestTalkBackAnnouncement = "Active Awareness stopped",
+            )
+        }
         console.record(
             ExecutionActivityConsoleEntry(
                 correlationId = CorrelationId("ui-stop-${clock.monotonicMillis()}"),
@@ -240,11 +251,11 @@ class WameedAccessibilityStateHolder(
             SafetyDecisionState.NO_HAZARD_OBSERVED_IN_VALID_REGION -> "OBSERVED_VALID_REGION"
         }
         val headline = when (record.decisionState) {
-            SafetyDecisionState.HAZARD_DETECTED -> "Hazard detected: proceed with caution"
-            SafetyDecisionState.POTENTIAL_HAZARD -> "Potential hazard ahead"
-            SafetyDecisionState.CONFLICTING_EVIDENCE -> "Conflicting environment cues"
-            SafetyDecisionState.INSUFFICIENT_EVIDENCE -> "Insufficient evidence to confirm path"
-            SafetyDecisionState.NO_HAZARD_OBSERVED_IN_VALID_REGION -> "No hazard observed in valid region"
+            SafetyDecisionState.HAZARD_DETECTED -> "خطر قدامك، خلي بالك"
+            SafetyDecisionState.POTENTIAL_HAZARD -> "ممكن يكون فيه عائق"
+            SafetyDecisionState.CONFLICTING_EVIDENCE -> "المعلومات متضاربة"
+            SafetyDecisionState.INSUFFICIENT_EVIDENCE -> "مش قادر أأكد الطريق"
+            SafetyDecisionState.NO_HAZARD_OBSERVED_IN_VALID_REGION -> "مش شايف عوائق أعرفها"
         }
         val freshnessNote = if (record.validity.freshness != Freshness.FRESH) {
             "Validity: ${record.validity.freshness.name}"
@@ -259,11 +270,13 @@ class WameedAccessibilityStateHolder(
             uncertaintyCaveats = record.reasonCodes,
             lastSeenFreshnessNote = freshnessNote,
         )
-        _uiState.value = _uiState.value.copy(
-            alertBanner = banner,
-            recentConsoleEntries = console.snapshot().takeLast(MAX_CONSOLE_RENDER_ITEMS),
-            latestTalkBackAnnouncement = headline,
-        )
+        _uiState.update { current ->
+            current.copy(
+                alertBanner = banner,
+                recentConsoleEntries = console.snapshot().takeLast(MAX_CONSOLE_RENDER_ITEMS),
+                latestTalkBackAnnouncement = headline,
+            )
+        }
     }
 
     fun selectScreenTab(tab: ActiveScreenTab) {
@@ -277,13 +290,15 @@ class WameedAccessibilityStateHolder(
             ActiveScreenTab.OLED_BLACK_SAVER -> "OLED pure-black battery saver active; safety listening continues"
             ActiveScreenTab.SYSTEM_CONSOLE -> "Execution and System Activity Console active"
         }
-        _uiState.value = _uiState.value.copy(
-            activeTab = tab,
-            mode = nextMode,
-            isPreviewSuppressedForBattery = tab == ActiveScreenTab.OLED_BLACK_SAVER,
-            recentConsoleEntries = console.snapshot().takeLast(MAX_CONSOLE_RENDER_ITEMS),
-            latestTalkBackAnnouncement = announcement,
-        )
+        _uiState.update { current ->
+            current.copy(
+                activeTab = tab,
+                mode = nextMode,
+                isPreviewSuppressedForBattery = tab == ActiveScreenTab.OLED_BLACK_SAVER,
+                recentConsoleEntries = console.snapshot().takeLast(MAX_CONSOLE_RENDER_ITEMS),
+                latestTalkBackAnnouncement = announcement,
+            )
+        }
         console.record(
             ExecutionActivityConsoleEntry(
                 correlationId = CorrelationId("ui-tab-${clock.monotonicMillis()}"),
@@ -324,11 +339,13 @@ class WameedAccessibilityStateHolder(
                 "${box.label}(${box.confidencePercent}% ${box.directionLabel}$distSuffix)"
             }
         }
-        _uiState.value = _uiState.value.copy(
-            detectedBoxes = boxes,
-            hasFaceCandidateForRegistration = boxes.any { it.isFaceBox },
-            consoleTelemetry = _uiState.value.consoleTelemetry.copy(latestDetectionsSummary = summary),
-        )
+        _uiState.update { current ->
+            current.copy(
+                detectedBoxes = boxes,
+                hasFaceCandidateForRegistration = boxes.any { it.isFaceBox },
+                consoleTelemetry = current.consoleTelemetry.copy(latestDetectionsSummary = summary),
+            )
+        }
     }
 
     fun updatePermissionStatus(granted: Boolean, rationaleMessage: String? = null) {
@@ -337,18 +354,22 @@ class WameedAccessibilityStateHolder(
         } else {
             rationaleMessage ?: "Camera permission needed for Active Awareness"
         }
-        _uiState.value = _uiState.value.copy(
-            permissionsGranted = granted,
-            permissionRationaleMessage = if (granted) null else rationaleMessage,
-            latestTalkBackAnnouncement = announcement,
-        )
+        _uiState.update { current ->
+            current.copy(
+                permissionsGranted = granted,
+                permissionRationaleMessage = if (granted) null else rationaleMessage,
+                latestTalkBackAnnouncement = announcement,
+            )
+        }
     }
 
     fun updateConsoleTelemetry(telemetry: SystemConsoleTelemetry) {
-        _uiState.value = _uiState.value.copy(
-            consoleTelemetry = telemetry,
-            recentConsoleEntries = console.snapshot().takeLast(MAX_CONSOLE_RENDER_ITEMS),
-        )
+        _uiState.update { current ->
+            current.copy(
+                consoleTelemetry = telemetry,
+                recentConsoleEntries = console.snapshot().takeLast(MAX_CONSOLE_RENDER_ITEMS),
+            )
+        }
     }
 
     companion object {

@@ -186,7 +186,8 @@ class DefaultSpatialReasoningService(
         is DepthEstimate.Relative, is DepthEstimate.Scaled -> {
             val heightRatio = box.height()
             when {
-                heightRatio >= HEIGHT_IMMEDIATE_THRESHOLD || box.bottom >= BOTTOM_IMMEDIATE_THRESHOLD ->
+                heightRatio >= HEIGHT_IMMEDIATE_THRESHOLD ||
+                    (box.bottom >= BOTTOM_IMMEDIATE_THRESHOLD && heightRatio >= HEIGHT_MID_THRESHOLD) ->
                     ProximityBand.IMMEDIATE_CONTACT_RISK
                 heightRatio >= HEIGHT_NEAR_THRESHOLD -> ProximityBand.NEAR
                 heightRatio >= HEIGHT_MID_THRESHOLD -> ProximityBand.MID_RANGE

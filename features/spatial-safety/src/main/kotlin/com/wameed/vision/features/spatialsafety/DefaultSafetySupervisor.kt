@@ -115,7 +115,7 @@ class DefaultSafetySupervisor(
         validity.freshness != Freshness.FRESH -> buildInsufficientDirective(
             correlationId, validity, evidenceRefs, validUntilMs, "EVIDENCE_${validity.freshness.name}",
         )
-        assessment.hazardCandidates.isNotEmpty() -> buildHazardDirective(
+        assessment.hazardCandidates.any(::isWalkingRelevant) -> buildHazardDirective(
             assessment, correlationId, validity, evidenceRefs, validUntilMs,
         )
         validity.completeness == EvidenceCompleteness.COMPLETE -> buildNoHazardObservedDirective(
@@ -133,7 +133,7 @@ class DefaultSafetySupervisor(
         evidenceRefs: List<EvidenceReference>,
         validUntilMs: Long,
     ): SafetyAlertDirective {
-        val ranked = assessment.hazardCandidates.maxBy { scoreCandidateUrgency(it) }
+        val ranked = assessment.hazardCandidates.filter(::isWalkingRelevant).maxBy { scoreCandidateUrgency(it) }
         val severity = classifySeverity(ranked)
         val decisionState = if (validity.completeness == EvidenceCompleteness.PARTIAL ||
             ranked.confidence.score < HIGH_CONFIDENCE_THRESHOLD
@@ -154,6 +154,7 @@ class DefaultSafetySupervisor(
             validity = validity,
             validUntilMonotonicMs = validUntilMs,
             userGuidanceKey = "ALERT_${ranked.categoryHint.name}_${ranked.direction.name}",
+            primaryCandidateId = ranked.candidateId,
         )
     }
 
@@ -276,6 +277,26 @@ class DefaultSafetySupervisor(
                 payload = directive,
             ),
         )
+    }
+
+    /**
+     * Only things that can actually be walked into are worth interrupting the user for: close objects in
+     * the walking corridor, close vehicles or movers on any side, and ground/edge hazards before they are close.
+     */
+    private fun isWalkingRelevant(candidate: SpatialHazardCandidate): Boolean {
+        val close = candidate.proximityBand == ProximityBand.IMMEDIATE_CONTACT_RISK ||
+            candidate.proximityBand == ProximityBand.NEAR
+        val inCorridor = candidate.direction != RelativeDirection.LEFT &&
+            candidate.direction != RelativeDirection.RIGHT
+        val approachingRange = close || candidate.proximityBand == ProximityBand.MID_RANGE
+        return when (candidate.categoryHint) {
+            HazardCategoryHint.STAIRS_DOWN,
+            HazardCategoryHint.STAIRS_UP,
+            HazardCategoryHint.DROP_OFF_EDGE,
+            -> approachingRange
+            HazardCategoryHint.MOVING_VEHICLE_OR_CART -> approachingRange && (inCorridor || close)
+            else -> close && inCorridor
+        }
     }
 
     private fun scoreCandidateUrgency(candidate: SpatialHazardCandidate): Int {

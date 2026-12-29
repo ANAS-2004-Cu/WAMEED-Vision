@@ -130,7 +130,7 @@ class MultiTurnDialogueStateMachine(
                 topic = DialogueIntentType.STOP_SPEAKING,
                 prior = ctx.validPrior,
                 nowMs = ctx.nowMs,
-                responseText = "Speech stopped.",
+                responseText = "تمام، سكت.",
             )
         DialogueIntentType.UNKNOWN_INTENT,
         DialogueIntentType.CLARIFICATION_NEEDED,
@@ -156,9 +156,9 @@ class MultiTurnDialogueStateMachine(
         if (validPrior == null || target == null) {
             val promptKey = if (priorExpired) "CONTEXT_EXPIRED_REPEAT_REQUEST" else "CLARIFY_MISSING_TARGET"
             val msg = if (priorExpired) {
-                "Previous conversation context expired. Please name the item or request again."
+                "نسيت كنا بنتكلم في إيه، قول طلبك تاني."
             } else {
-                "Please clarify which item or topic you are referring to."
+                "قصدك على إيه؟"
             }
             val state = buildTurnState(
                 TurnStateSpec(
@@ -184,7 +184,7 @@ class MultiTurnDialogueStateMachine(
         }
 
         val topic = validPrior.activeTopic ?: DialogueIntentType.FIND_PERSONAL_OBJECT
-        val msg = customResponseDraft ?: "Checking latest status for $target."
+        val msg = customResponseDraft ?: "ثانية أشوف $target."
         val state = buildTurnState(
             TurnStateSpec(
                 conversationId = conversationId,
@@ -218,7 +218,7 @@ class MultiTurnDialogueStateMachine(
         val correctedTarget = parsedIntent.slots[RuleBasedMultilingualIntentParser.SLOT_CORRECTED_TARGET]
             ?: parsedIntent.slots[RuleBasedMultilingualIntentParser.SLOT_TARGET]
         if (correctedTarget == null) {
-            val msg = "Understood you want to correct that. What should I check instead?"
+            val msg = "تمام، تقصد إيه بدالها؟"
             val state = buildTurnState(
                 TurnStateSpec(
                     conversationId = conversationId,
@@ -242,7 +242,7 @@ class MultiTurnDialogueStateMachine(
             )
         }
         val topic = validPrior?.activeTopic ?: DialogueIntentType.FIND_PERSONAL_OBJECT
-        val msg = "Updated target to $correctedTarget."
+        val msg = "تمام، $correctedTarget."
         val state = buildTurnState(
             TurnStateSpec(
                 conversationId = conversationId,
@@ -275,9 +275,9 @@ class MultiTurnDialogueStateMachine(
         val summary = validPrior?.lastSpokenSummary
         if (summary == null) {
             val msg = if (priorExpired) {
-                "Previous reply has expired. Please repeat your request."
+                "الرد القديم راح، قول طلبك تاني."
             } else {
-                "Nothing recent to repeat yet."
+                "لسه مقلتش حاجة أعيدها."
             }
             val state = buildTurnState(
                 TurnStateSpec(
@@ -325,7 +325,7 @@ class MultiTurnDialogueStateMachine(
         nowMs: Long,
     ): DialogueResolutionResult {
         val isClarification = parsedIntent.intentType == DialogueIntentType.CLARIFICATION_NEEDED
-        val msg = if (isClarification) "Please clarify your request." else ""
+        val msg = if (isClarification) "وضح طلبك." else ""
         val state = buildTurnState(
             TurnStateSpec(
                 conversationId = conversationId,
@@ -443,13 +443,13 @@ class MultiTurnDialogueStateMachine(
 
     private fun defaultResponseFor(intent: DialogueIntentType, target: String?): String = when (intent) {
         DialogueIntentType.FIND_PERSONAL_OBJECT ->
-            if (target != null) "Searching stored observations for $target." else "Which item should I search for?"
-        DialogueIntentType.DESCRIBE_ENVIRONMENT -> "Describing the observed scene ahead."
-        DialogueIntentType.CHECK_OBSTACLES_AHEAD -> "Checking current safety and obstacle context ahead."
-        DialogueIntentType.READ_TEXT_OCR -> "Capturing a snapshot to read visible text."
-        DialogueIntentType.RECOGNIZE_PERSON -> "Checking consented people profiles."
-        DialogueIntentType.WHERE_AM_I_PLACE -> "Checking known place memory cues."
-        else -> "Command acknowledged."
+            if (target != null) "ثانية، $target." else "أدور على إيه؟"
+        DialogueIntentType.DESCRIBE_ENVIRONMENT -> "هقولك اللي قدامك."
+        DialogueIntentType.CHECK_OBSTACLES_AHEAD -> "هبص على العوائق."
+        DialogueIntentType.READ_TEXT_OCR -> "هقرا اللي قدامي."
+        DialogueIntentType.RECOGNIZE_PERSON -> "ثانية."
+        DialogueIntentType.WHERE_AM_I_PLACE -> "ثانية."
+        else -> "تمام."
     }
 
     companion object {

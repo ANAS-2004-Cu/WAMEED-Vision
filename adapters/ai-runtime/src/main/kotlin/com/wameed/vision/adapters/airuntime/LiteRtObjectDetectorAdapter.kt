@@ -238,7 +238,8 @@ class LiteRtObjectDetectorAdapter internal constructor(
                     modelId = loaded.handle.modelId,
                     executedEngine = RuntimeEngineType.LITERT,
                     executedAccelerator = loaded.handle.accelerator,
-                    isDegradedFallback = false,
+                    isDegradedFallback = true,
+                    fallbackReasonCode = "NO_FRAME_FOR_DETECTION",
                     scores = input.features,
                 ),
             )

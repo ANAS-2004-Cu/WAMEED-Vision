@@ -47,6 +47,7 @@ class DefaultBufferLeaseManager(
         val nowMs = clock.monotonicMillis()
         return synchronized(lock) {
             expireDueBuffersInternal(nowMs)
+            pruneReleasedHistory()
             val existing = slots[descriptor.bufferId]
             when {
                 existing != null && existing.state != BufferLeaseState.RELEASED -> {
@@ -280,6 +281,18 @@ class DefaultBufferLeaseManager(
         }
     }
 
+    /** Keeps only recent released buffers so a long walk does not grow memory frame by frame. */
+    private fun pruneReleasedHistory() {
+        if (slots.size <= MAX_RETAINED_SLOTS) return
+        val stale = slots.entries
+            .filter { it.value.state == BufferLeaseState.RELEASED }
+            .take(slots.size - MAX_RETAINED_SLOTS)
+            .map { it.key }
+        stale.forEach(slots::remove)
+        leases.values.removeAll { it.released && it.token.bufferId !in slots }
+        nativeWorks.values.removeAll { it.completed }
+    }
+
     private fun expireDueBuffersInternal(nowMs: Long): List<BufferRecord> {
         val updated = mutableListOf<BufferRecord>()
         for (slot in slots.values) {
@@ -292,5 +305,9 @@ class DefaultBufferLeaseManager(
             }
         }
         return updated
+    }
+
+    private companion object {
+        const val MAX_RETAINED_SLOTS = 64
     }
 }

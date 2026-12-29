@@ -5,6 +5,7 @@ import android.app.AlertDialog
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.View
+import android.view.WindowManager
 import android.widget.Button
 import android.widget.EditText
 import android.widget.LinearLayout
@@ -21,8 +22,10 @@ import androidx.lifecycle.repeatOnLifecycle
 import com.wameed.vision.core.application.VoiceTurnCommand
 import com.wameed.vision.core.common.AppResult
 import com.wameed.vision.core.common.SafetyDecisionState
+import com.wameed.vision.core.contracts.speech.SpeechPriorityClass
 import com.wameed.vision.presentation.AccessibilityUiState
 import com.wameed.vision.presentation.ActiveScreenTab
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 /**
@@ -47,6 +50,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var tabOledBtn: Button
     private lateinit var tabConsoleBtn: Button
     private var previewAttached: Boolean = false
+    private var lastHeadline: String? = null
+    private var reportedHealth: AwarenessHealth = AwarenessHealth.STARTING
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -91,6 +96,7 @@ class MainActivity : ComponentActivity() {
         appShell.accessibilityStateHolder.selectScreenTab(ActiveScreenTab.LIVE_VISION)
         bindControls()
         observeUiState()
+        monitorAwarenessHealth()
 
         val hasCam = hasPermission(Manifest.permission.CAMERA)
         val hasMic = hasPermission(Manifest.permission.RECORD_AUDIO)
@@ -110,7 +116,10 @@ class MainActivity : ComponentActivity() {
         findViewById<Button>(R.id.startAwarenessButton).setOnClickListener { startAwarenessSession() }
         findViewById<Button>(R.id.stopAwarenessButton).setOnClickListener { stopAwarenessSession() }
         findViewById<Button>(R.id.pushToTalkButton).setOnClickListener { handlePushToTalk() }
-        findViewById<Button>(R.id.registerPersonButton).setOnClickListener { handleRegisterPerson() }
+        val registerButton = findViewById<Button>(R.id.registerPersonButton)
+        registerButton.setOnClickListener { handleRegisterPerson() }
+        registerButton.visibility =
+            if (appShell.liveBridge.faceIdentificationEnabled) View.VISIBLE else View.GONE
         findViewById<Button>(R.id.readTextOcrButton).setOnClickListener {
             appShell.liveBridge.triggerOnDemandOcr { summary ->
                 runOnUiThread { statusView.text = summary }
@@ -153,9 +162,13 @@ class MainActivity : ComponentActivity() {
             appShell.cameraXAdapter.attachPreview(this, cameraPreviewView)
             previewAttached = true
         }
+        appShell.liveBridge.health.reset()
+        reportedHealth = AwarenessHealth.STARTING
         val res = appShell.cameraSessionGateway.startSession(userInitiated = true)
         if (res is AppResult.Success) {
             appShell.accessibilityStateHolder.startActiveAwareness()
+            // A locked screen silently stops CameraX, so keep the screen on while guiding.
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
         appShell.liveBridge.refreshConsoleSnapshot()
     }
@@ -166,7 +179,44 @@ class MainActivity : ComponentActivity() {
         appShell.sensorGateway.stopMonitoring()
         appShell.ttsEngine.stopImmediately("user_stop_button")
         previewAttached = false
+        window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        appShell.liveBridge.announcer.say("المساعد وقف", "Assistant stopped")
         statusView.text = appShell.accessibilityStateHolder.uiState.value.latestTalkBackAnnouncement
+    }
+
+    override fun onStop() {
+        super.onStop()
+        val running = ::appShell.isInitialized && appShell.accessibilityStateHolder.uiState.value.activeAwarenessRunning
+        if (running && !isChangingConfigurations) {
+            reportedHealth = AwarenessHealth.NO_FRAMES
+            appShell.liveBridge.announcer.say(
+                "المساعدة وقفت لأن التطبيق مش على الشاشة",
+                "Guidance paused because the app is not on screen",
+            )
+        }
+    }
+
+    /** Speaks every change in the assistant's own health while it is on screen. */
+    private fun monitorAwarenessHealth() {
+        lifecycleScope.launch {
+            repeatOnLifecycle(Lifecycle.State.RESUMED) {
+                while (true) {
+                    delay(HEALTH_POLL_MS)
+                    val status = appShell.liveBridge.health.status()
+                    val running = appShell.accessibilityStateHolder.uiState.value.activeAwarenessRunning
+                    val changed = running && status != AwarenessHealth.STARTING && status != reportedHealth
+                    if (changed && appShell.liveBridge.announcer.say(
+                            status.arabic,
+                            status.english,
+                            SpeechPriorityClass.HIGH_PRIORITY_SAFETY_UPDATE,
+                        )
+                    ) {
+                        reportedHealth = status
+                        statusView.text = status.arabic
+                    }
+                }
+            }
+        }
     }
 
     private fun handlePushToTalk() {
@@ -179,7 +229,7 @@ class MainActivity : ComponentActivity() {
                 val switchedTab = appShell.accessibilityStateHolder.handleVoiceScreenSwitchCommand(transcript)
                 if (switchedTab == null) {
                     val sessionId = appShell.sessionEpochGuard.currentSessionId()
-                    appShell.voiceInteractionOrchestrator.processVoiceTurn(
+                    val outcome = appShell.voiceInteractionOrchestrator.processVoiceTurn(
                         VoiceTurnCommand(
                             sessionId = sessionId,
                             conversationId = appShell.idGenerator.nextCorrelationId(),
@@ -190,10 +240,15 @@ class MainActivity : ComponentActivity() {
                             transcriptSeedHint = transcript,
                         ),
                     )
+                    appShell.liveBridge.performVoiceIntent(
+                        intentName = outcome.value?.intentName ?: "UNKNOWN_INTENT",
+                        boxes = appShell.accessibilityStateHolder.uiState.value.detectedBoxes,
+                    ) { summary -> runOnUiThread { statusView.text = summary } }
                 }
             },
             onError = { err ->
                 runOnUiThread {
+                    appShell.liveBridge.announcer.say("مسمعتش كويس، جرب تاني", "I could not hear you")
                     statusView.text = getString(R.string.main_fmt_voice_standby, err.errorCode)
                 }
             },
@@ -220,7 +275,10 @@ class MainActivity : ComponentActivity() {
             SafetyDecisionState.NO_HAZARD_OBSERVED_IN_VALID_REGION -> "[OK]"
         }
         badgeView.text = getString(R.string.main_fmt_safety_badge, symbolPrefix, banner.symbolTag)
-        statusView.text = banner.headline
+        if (banner.headline != lastHeadline) {
+            lastHeadline = banner.headline
+            statusView.text = banner.headline
+        }
         permissionBanner.visibility = if (state.permissionsGranted) View.GONE else View.VISIBLE
 
         boundingBoxOverlay.setDetectedBoxes(state.detectedBoxes)
@@ -305,6 +363,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val PTT_DURATION_MS = 1_000L
+        private const val HEALTH_POLL_MS = 1_000L
         private const val MIN_TOUCH_HEIGHT_PX = 96
     }
 }

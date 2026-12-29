@@ -125,6 +125,7 @@ data class SafetyAlertDirective(
     val validity: EvidenceValidity,
     val validUntilMonotonicMs: Long,
     val userGuidanceKey: String,
+    val primaryCandidateId: String? = null,
 ) : ContractPayload
 
 /**

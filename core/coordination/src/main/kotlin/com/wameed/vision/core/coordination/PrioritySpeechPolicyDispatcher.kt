@@ -39,6 +39,7 @@ class PrioritySpeechPolicyDispatcher(
     override fun submit(directive: SpeechDirective): AppResult<SpeechMessageState> {
         val nowMs = clock.monotonicMillis()
         synchronized(lock) {
+            releaseExpiredActive(nowMs)
             return when {
                 isExpired(directive, nowMs) -> recordState(directive.messageId, SpeechMessageState.EXPIRED)
                 isSuppressedDuplicate(directive, nowMs) ->
@@ -62,6 +63,7 @@ class PrioritySpeechPolicyDispatcher(
             )
         } else {
             synchronized(lock) {
+                releaseExpiredActive(nowMs)
                 when {
                     isExpired(alertDirective, nowMs) ->
                         recordState(alertDirective.messageId, SpeechMessageState.EXPIRED)
@@ -141,6 +143,16 @@ class PrioritySpeechPolicyDispatcher(
         return recordState(directive.messageId, SpeechMessageState.STARTED)
     }
 
+    /** An expired directive must never keep blocking newer speech when no completion callback arrives. */
+    private fun releaseExpiredActive(nowMs: Long) {
+        val current = active ?: return
+        if (isExpired(current, nowMs)) {
+            states[current.messageId] = SpeechMessageState.EXPIRED
+            active = null
+            promoteNextQueued(nowMs)
+        }
+    }
+
     private fun promoteNextQueued(nowMs: Long) {
         if (active != null) return
         queue.sortWith(
@@ -189,11 +201,17 @@ class PrioritySpeechPolicyDispatcher(
     }
 
     private fun publishSnapshots() {
+        val oldest = states.keys.iterator()
+        while (states.size > MAX_TRACKED_STATES && oldest.hasNext()) {
+            oldest.next()
+            oldest.remove()
+        }
         _statesFlow.value = states.toMap()
         _activeFlow.value = active
     }
 
     companion object {
         const val DEFAULT_DEDUP_WINDOW_MS = 2_000L
+        private const val MAX_TRACKED_STATES = 128
     }
 }

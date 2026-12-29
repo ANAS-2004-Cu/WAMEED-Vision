@@ -51,6 +51,7 @@ class DefaultTaskCoordinator(
     override fun submit(descriptor: CoordinatedTaskDescriptor): AppResult<TaskRecord> {
         val nowMs = clock.monotonicMillis()
         synchronized(lock) {
+            pruneFinishedTasksLocked()
             if (descriptor.deadlineMonotonicMs != null && descriptor.deadlineMonotonicMs <= nowMs) {
                 val err = taskDomainError(
                     code = "TASK_DEADLINE_ALREADY_EXPIRED",
@@ -215,6 +216,18 @@ class DefaultTaskCoordinator(
 
     override fun recordOf(taskId: TaskId): TaskRecord? = synchronized(lock) { tasks[taskId]?.toRecord() }
 
+    private fun pruneFinishedTasksLocked() {
+        if (tasks.size <= MAX_RETAINED_TASKS) return
+        val finished = tasks.entries
+            .filter { it.value.state in TERMINAL_OR_CANCELLING_STATES && it.value.attachedNativeWork.isEmpty() }
+            .take(tasks.size - MAX_RETAINED_TASKS)
+            .map { it.key }
+        finished.forEach {
+            tasks.remove(it)
+            fencedTaskIds.remove(it)
+        }
+    }
+
     private fun admitImmediately(descriptor: CoordinatedTaskDescriptor, nowMs: Long): AppResult<TaskRecord> {
         for (targetId in scheduler.preemptionCandidatesFor(descriptor)) {
             initiateCancellationLocked(targetId, timedOut = false, "PREEMPTED_BY_SAFETY_CRITICAL", nowMs)
@@ -277,6 +290,7 @@ class DefaultTaskCoordinator(
     }
 
     companion object {
+        private const val MAX_RETAINED_TASKS = 128
         private val FINAL_TASK_STATES = setOf(
             TaskState.COMPLETED,
             TaskState.CANCELLED,

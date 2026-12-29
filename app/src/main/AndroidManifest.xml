@@ -15,6 +15,16 @@
         android:name="android.permission.ACCESS_NETWORK_STATE"
         tools:node="remove" />
 
+    <!-- Android 11+ package visibility: without these, TextToSpeech and SpeechRecognizer are unreachable. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE" />
+        </intent>
+        <intent>
+            <action android:name="android.speech.RecognitionService" />
+        </intent>
+    </queries>
+
     <application
         android:name=".WameedApplication"
         android:allowBackup="false"

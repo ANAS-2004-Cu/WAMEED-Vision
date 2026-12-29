@@ -90,7 +90,7 @@ class FullSystemHardeningE2ETest {
 
         app.accessibilityStateHolder.projectSafetyRecord(app.contextStore.currentSafetyDecision())
         val banner = app.accessibilityStateHolder.uiState.value.alertBanner
-        assertEquals(SafetyDecisionState.NO_HAZARD_OBSERVED_IN_VALID_REGION, banner.decisionState)
+        assertEquals(SafetyDecisionState.INSUFFICIENT_EVIDENCE, banner.decisionState)
 
         val capabilityReport = app.cameraSessionGateway.probeCapabilities() as AppResult.Success
         assertFalse(capabilityReport.value.arCoreDepthSupported)

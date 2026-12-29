@@ -110,7 +110,7 @@ class MainActivityAndOverlayTest {
             app.bufferLeaseManager.expire(bufId)
         }
         assertEquals(
-            SafetyDecisionState.NO_HAZARD_OBSERVED_IN_VALID_REGION,
+            SafetyDecisionState.INSUFFICIENT_EVIDENCE,
             app.contextStore.currentSafetyDecision().decisionState,
         )
         assertEquals(0, app.resourceScheduler.activeTaskCount())
