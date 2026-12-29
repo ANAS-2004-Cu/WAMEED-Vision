@@ -1,0 +1,2 @@
+The recordings in this folder are computer-generated speech, made with
+oddadmix/tiny-voca-neural-egyptian-code-switching (Apache-2.0), male voice.
