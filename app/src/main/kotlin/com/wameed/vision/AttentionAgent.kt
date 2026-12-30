@@ -24,6 +24,12 @@ internal data class Decision(val index: Int, val interrupts: Boolean)
  *
  * The user can still ask what is in front of them and hear about everything.
  */
+/** Vehicles are only believed when the detector is quite sure. */
+internal fun isBelievable(label: String, score: Double): Boolean =
+    label.lowercase() !in setOf("car", "bus", "truck", "motorcycle", "train") || score >= VEHICLE_MIN_SCORE
+
+private const val VEHICLE_MIN_SCORE = 0.65
+
 internal class AttentionAgent(private val explain: (String) -> Unit = {}) {
     private data class Memory(
         var seenAtMs: Long,
@@ -104,7 +110,8 @@ internal class AttentionAgent(private val explain: (String) -> Unit = {}) {
             (sighting.band == ProximityBand.IMMEDIATE_CONTACT_RISK && said != ProximityBand.IMMEDIATE_CONTACT_RISK) ||
             (sighting.closing == Closing.IT_COMES && !entry.saidComing)
         val sinceLast = lastSaidAtMs?.let { nowMs - it } ?: Long.MAX_VALUE
-        val seenEnough = urgent || entry.sightings >= SIGHTINGS_NEEDED
+        // Even an urgent warning waits for a second look: one stray frame must not shout "car".
+        val seenEnough = entry.sightings >= SIGHTINGS_NEEDED
         val quiet = sinceLast >= if (urgent) URGENT_GAP_MS else QUIET_GAP_MS
         return when {
             !newsworthy -> Verdict.ALREADY_SAID

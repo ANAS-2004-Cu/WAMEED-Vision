@@ -125,18 +125,26 @@ internal class WhisperCommandListener(private val context: Context) {
         }
     }
 
-    private fun createRecognizer(): OfflineRecognizer = OfflineRecognizer(
+    /** The Egyptian fine-tune is converted locally (tools/convert_egyptian_whisper.py), so it may be absent. */
+    private fun modelName(): String {
+        val files = context.assets.list(MODEL_DIR).orEmpty()
+        return if ("$EGYPTIAN-encoder.int8.onnx" in files) EGYPTIAN else "base"
+    }
+
+    private fun createRecognizer(): OfflineRecognizer = createRecognizer("$MODEL_DIR/${modelName()}")
+
+    private fun createRecognizer(model: String): OfflineRecognizer = OfflineRecognizer(
         assetManager = context.assets,
         config = OfflineRecognizerConfig(
             featConfig = FeatureConfig(sampleRate = SAMPLE_RATE, featureDim = FEATURE_DIM),
             modelConfig = OfflineModelConfig(
                 whisper = OfflineWhisperModelConfig(
-                    encoder = "models/whisper/base-encoder.int8.onnx",
-                    decoder = "models/whisper/base-decoder.int8.onnx",
+                    encoder = "$model-encoder.int8.onnx",
+                    decoder = "$model-decoder.int8.onnx",
                     language = "ar",
                     task = "transcribe",
                 ),
-                tokens = "models/whisper/base-tokens.txt",
+                tokens = "$model-tokens.txt",
                 modelType = "whisper",
                 numThreads = DECODE_THREADS,
             ),
@@ -145,6 +153,8 @@ internal class WhisperCommandListener(private val context: Context) {
 
     private companion object {
         const val TAG = "WameedSpeech"
+        const val MODEL_DIR = "models/whisper"
+        const val EGYPTIAN = "egyptian-small"
         const val SAMPLE_RATE = 16_000
         const val FEATURE_DIM = 80
         const val CHUNKS_PER_SECOND = 10

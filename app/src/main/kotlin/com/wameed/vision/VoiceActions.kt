@@ -4,16 +4,33 @@ package com.wameed.vision
 internal fun LivePipelineRuntimeBridge.performVoiceIntent(
     intentName: String,
     boxes: List<com.wameed.vision.presentation.DetectedBoxUiModel>,
+    transcript: String = "",
     onText: (String) -> Unit,
 ) {
     when (intentName) {
         "READ_TEXT_OCR" -> triggerOnDemandOcr(onText)
         "DESCRIBE_ENVIRONMENT", "CHECK_OBSTACLES_AHEAD" -> describeScene(boxes, onText)
-        "FIND_PERSONAL_OBJECT", "RECOGNIZE_PERSON", "WHERE_AM_I_PLACE" -> {
-            announcer.say("الأمر ده لسه مش متاح", "That command is not available yet")
-            onText("الأمر ده لسه مش متاح")
+        "FIND_PERSONAL_OBJECT" -> find(transcript, boxes, onText)
+        "STOP_SPEAKING" -> Unit
+        else -> describeScene(boxes, onText)
+    }
+}
+
+/** Looks for the thing named in the sentence among what the camera sees right now. */
+private fun LivePipelineRuntimeBridge.find(
+    transcript: String,
+    boxes: List<com.wameed.vision.presentation.DetectedBoxUiModel>,
+    onText: (String) -> Unit,
+) {
+    val wanted = LiveDistanceAndSpeechFormatter.mentionedLabel(transcript)
+    val found = boxes.filter { it.label.lowercase() == wanted }
+    when {
+        wanted == null -> describeScene(boxes, onText)
+        found.isEmpty() -> {
+            announcer.say("مش شايف اللي بتدور عليه قدامي دلوقتي", "I cannot see it from here")
+            onText("مش شايف اللي بتدور عليه قدامي دلوقتي")
         }
-        "UNKNOWN_INTENT", "NO_SPEECH" -> announcer.say("مفهمتش، قول تاني", "I did not understand")
+        else -> describeScene(found, onText)
     }
 }
 

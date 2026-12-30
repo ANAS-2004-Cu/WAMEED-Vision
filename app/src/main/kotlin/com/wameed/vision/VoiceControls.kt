@@ -16,6 +16,7 @@ internal class VoiceControls(
     private val activity: Activity,
     private val appShell: WameedApplication,
     private val showStatus: (String) -> Unit,
+    private val showHeard: (String) -> Unit = {},
 ) {
     fun listen() {
         appShell.ttsEngine.stopImmediately("user_is_speaking")
@@ -28,9 +29,10 @@ internal class VoiceControls(
         )
     }
 
-    fun perform(intentName: String) {
+    fun perform(intentName: String, transcript: String = "") {
         appShell.liveBridge.performVoiceIntent(
             intentName = intentName,
+            transcript = transcript,
             boxes = appShell.accessibilityStateHolder.uiState.value.detectedBoxes,
         ) { summary -> activity.runOnUiThread { showStatus(summary) } }
     }
@@ -69,10 +71,14 @@ internal class VoiceControls(
                 transcriptSeedHint = transcript,
             ),
         )
-        val parsed = outcome.value?.intentName ?: "UNKNOWN_INTENT"
-        val intent = if (parsed == "UNKNOWN_INTENT") SpokenCommandMatcher.match(transcript) ?: parsed else parsed
-        ThinkingLog.add("فهمت: $intent")
-        if (intent == "STOP_SPEAKING") appShell.ttsEngine.stopImmediately("spoken_stop") else perform(intent)
+        val intent = understand(transcript, outcome.value?.intentName)
+        ThinkingLog.add("هنفذ: ${actionName(intent)}")
+        showHeard(activity.getString(R.string.main_fmt_heard, transcript, actionName(intent)))
+        if (intent == "STOP_SPEAKING") {
+            appShell.ttsEngine.stopImmediately("spoken_stop")
+        } else {
+            perform(intent, transcript)
+        }
     }
 
     private companion object {
@@ -119,3 +125,16 @@ internal class BlindGestures(
 )
 
 private const val SWIPE_SLOPS = 6
+
+/** What will be done for a sentence; anything unclear is answered by describing the scene, never by a refusal. */
+internal fun understand(transcript: String, parsed: String?): String {
+    val known = parsed?.takeIf { it != "UNKNOWN_INTENT" && it != "NO_SPEECH" }
+    return known ?: SpokenCommandMatcher.match(transcript) ?: "DESCRIBE_ENVIRONMENT"
+}
+
+private fun actionName(intent: String): String = when (intent) {
+    "READ_TEXT_OCR" -> "هقرا اللي قدامك"
+    "STOP_SPEAKING" -> "هسكت"
+    "FIND_PERSONAL_OBJECT" -> "هدور عليها قدامي"
+    else -> "هقولك اللي قدامك"
+}

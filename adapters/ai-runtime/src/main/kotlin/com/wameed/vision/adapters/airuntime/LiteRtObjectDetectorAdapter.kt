@@ -37,7 +37,7 @@ data class LiteRtDetectorConfig(
         const val DEFAULT_ASSET_PATH = "models/efficientdet_lite0.tflite"
         const val DEFAULT_INPUT_SIZE = 320
         const val DEFAULT_MAX_DETECTIONS = 25
-        const val DEFAULT_SCORE_THRESHOLD = 0.35f
+        const val DEFAULT_SCORE_THRESHOLD = 0.5f
     }
 }
 

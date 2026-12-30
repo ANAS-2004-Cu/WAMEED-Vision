@@ -45,4 +45,5 @@
     <string name="main_home_description">وميض. ثبّت صباعك عشان تتكلم، دوستين عشان تقرا</string>
     <string name="main_action_describe">إيه قدامي</string>
     <string name="main_action_stop">وقف المساعدة</string>
+    <string name="main_fmt_heard">سمعت: %1$s\n%2$s</string>
 </resources>

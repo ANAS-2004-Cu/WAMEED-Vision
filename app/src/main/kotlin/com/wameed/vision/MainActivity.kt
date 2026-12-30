@@ -99,7 +99,8 @@ class MainActivity : ComponentActivity() {
 
         val resolvedApp = application as? WameedApplication ?: return
         appShell = resolvedApp
-        voiceControls = VoiceControls(this, appShell) { statusView.text = it }
+        val heardView = findViewById<TextView>(R.id.heardText)
+        voiceControls = VoiceControls(this, appShell, { statusView.text = it }) { heardView.text = it }
         appShell.accessibilityStateHolder.selectScreenTab(ActiveScreenTab.OLED_BLACK_SAVER)
         bindControls()
         observeUiState()

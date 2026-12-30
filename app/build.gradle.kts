@@ -96,6 +96,11 @@ tasks.register("provisionSpeech") {
             "$sherpaRelease/v$sherpaVersion/sherpa-onnx-static-link-onnxruntime-$sherpaVersion.aar",
             "dc5ac19a28dee3bffc5e5a5d50cb6afa977703fc4a7ee535a308506990fdd295",
         ).copyTo(sherpaAar.get().asFile, overwrite = true)
+        // The locally converted Egyptian model replaces the general one; shipping both would double the app.
+        if (File(whisperAssetDir, "egyptian-small-encoder.int8.onnx").exists()) {
+            fileTree(whisperAssetDir) { include("base-*") }.forEach { it.delete() }
+            return@doLast
+        }
         val archive = verifiedDownload(
             "$sherpaRelease/asr-models/sherpa-onnx-whisper-base.tar.bz2",
             "911b2083efd7c0dca2ac3b358b75222660dc09fb716d64fbfc417ba6c99ff3de",
@@ -176,8 +181,8 @@ android {
 
     defaultConfig {
         applicationId = "com.wameed.vision"
-        versionCode = 8
-        versionName = "0.8.0"
+        versionCode = 9
+        versionName = "0.9.0"
         ndk {
             // Phones only; x86 ChromeOS would add another copy of the speech libraries.
             //noinspection ChromeOsAbiSupport

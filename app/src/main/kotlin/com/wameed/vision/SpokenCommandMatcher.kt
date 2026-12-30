@@ -8,9 +8,11 @@ package com.wameed.vision
  */
 internal object SpokenCommandMatcher {
     private val COMMANDS = mapOf(
-        "READ_TEXT_OCR" to listOf("اقرا", "اقري", "المكتوب", "مكتوب", "الورقه"),
-        "DESCRIBE_ENVIRONMENT" to listOf("قدامي", "قدام", "دامي", "اوصف", "حواليك", "حواليا", "شايف"),
-        "STOP_SPEAKING" to listOf("اسكت", "كفايه", "خلاص"),
+        "READ_TEXT_OCR" to listOf("اقرا", "اقري", "تقرا", "المكتوب", "مكتوب", "الورقه", "اليافطه"),
+        "DESCRIBE_ENVIRONMENT" to
+            listOf("قدامي", "قدام", "دامي", "اوصف", "وصف", "حواليك", "حواليا", "شايف", "شايفه", "امامي"),
+        "STOP_SPEAKING" to listOf("اسكت", "كفايه", "خلاص", "بطل"),
+        "FIND_PERSONAL_OBJECT" to listOf("فين", "دور"),
     ).mapValues { (_, words) -> words.map(::soundsLike) }
 
     private const val GLOTTAL = "قءأإآعؤئ"

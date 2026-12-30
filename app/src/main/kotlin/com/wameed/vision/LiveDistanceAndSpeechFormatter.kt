@@ -147,6 +147,12 @@ internal object LiveDistanceAndSpeechFormatter {
         return if (height.isEmpty()) sentence else "$sentence، $height"
     }
 
+    /** The label of the object whose Arabic name appears in a sentence, with or without "ال". */
+    fun mentionedLabel(sentence: String): String? {
+        val words = sentence.split(' ').map { it.removePrefix("ال") }
+        return arabicLabels.entries.firstOrNull { (_, name) -> name in words }?.key
+    }
+
     /** What to add when the gap is closing; empty when it is not. */
     fun arabicClosing(rawLabel: String, closing: Closing): String = when (closing) {
         Closing.NO -> ""

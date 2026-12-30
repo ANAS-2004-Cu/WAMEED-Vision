@@ -367,7 +367,9 @@ internal class LivePipelineRuntimeBridge(
             it.decisionState == SafetyDecisionState.HAZARD_DETECTED ||
                 it.decisionState == SafetyDecisionState.POTENTIAL_HAZARD
         } ?: return
+        // A car that is not really there is the most alarming mistake, so vehicles need more certainty.
         val candidates = latestSpatialRef.get()?.hazardCandidates.orEmpty()
+            .filter { isBelievable(labelOf(deps, it), it.confidence.score) }
         val nowMs = deps.clock.monotonicMillis()
         val view = sightings(candidates, nowMs)
         val decision = attention.decide(view, nowMs) ?: return

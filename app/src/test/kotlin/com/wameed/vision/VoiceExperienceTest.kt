@@ -55,7 +55,9 @@ class VoiceExperienceTest {
     @Test
     fun `only a vehicle about to hit may cut a sentence`() {
         val agent = AttentionAgent()
-        assertTrue(agent.decide(listOf(Sighting("car", ahead, touching)), 0L)!!.interrupts)
+        val car = listOf(Sighting("car", ahead, touching))
+        assertNull(agent.decide(car, 0L))
+        assertTrue(agent.decide(car, 100L)!!.interrupts)
         val person = listOf(Sighting("person", ahead, touching))
         agent.decide(person, 0L)
         assertFalse(agent.decide(person, 500L)!!.interrupts)
@@ -167,6 +169,11 @@ class VoiceExperienceTest {
         describe.forEach { assertEquals(it, "DESCRIBE_ENVIRONMENT", SpokenCommandMatcher.match(it)) }
         assertEquals("STOP_SPEAKING", SpokenCommandMatcher.match("أسكو"))
         assertNull(SpokenCommandMatcher.match("صباح الخير"))
+        // Nothing is a dead end: what is not understood is answered by describing the scene.
+        assertEquals("DESCRIBE_ENVIRONMENT", understand("صباح الخير", "UNKNOWN_INTENT"))
+        assertEquals("chair", LiveDistanceAndSpeechFormatter.mentionedLabel("فين الكرسي"))
+        assertFalse(isBelievable("car", 0.55))
+        assertTrue(isBelievable("chair", 0.55))
     }
 
     @Test
