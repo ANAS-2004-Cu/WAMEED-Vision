@@ -12,6 +12,7 @@ import com.wameed.vision.core.common.WalkableAreaState
 import com.wameed.vision.core.contracts.ContractPayload
 import com.wameed.vision.core.contracts.CoordinateFrame
 import com.wameed.vision.core.contracts.DomainConfidence
+import com.wameed.vision.core.contracts.perception.NormalizedBoundingBox
 import com.wameed.vision.core.contracts.EvidenceValidity
 import com.wameed.vision.core.contracts.Port
 import com.wameed.vision.core.contracts.perception.HazardCategoryHint
@@ -72,6 +73,8 @@ data class SpatialHazardCandidate(
     val validity: EvidenceValidity,
     val confidence: DomainConfidence,
     val uncertaintyReasons: List<String> = emptyList(),
+    /** Where the object was in the picture, when it came from a camera detection. */
+    val boundingBox: NormalizedBoundingBox? = null,
 )
 
 /**

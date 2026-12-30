@@ -140,9 +140,21 @@ internal object LiveDistanceAndSpeechFormatter {
             ProximityBand.NEAR -> "قريب"
             else -> ""
         }
-        return listOf(arabicObjectLabel(rawLabel), arabicDirection(candidate.direction), proxWord)
+        val sentence = listOf(arabicObjectLabel(rawLabel), arabicDirection(candidate.direction), proxWord)
             .filter { it.isNotBlank() }
             .joinToString(" ")
+        val height = candidate.boundingBox?.let { arabicHeight(it.top, it.bottom) }.orEmpty()
+        return if (height.isEmpty()) sentence else "$sentence، $height"
+    }
+
+    /**
+     * Where the thing sits in the picture, with the phone held upright: entirely in the lower part is low,
+     * entirely in the upper part is high, and anything spanning the middle is left unsaid.
+     */
+    fun arabicHeight(top: Float, bottom: Float): String = when {
+        top >= LOW_TOP -> "تحت عند رجلك"
+        bottom <= HIGH_BOTTOM -> "فوق عند راسك"
+        else -> ""
     }
 
     fun buildEnglishSafetyAlert(candidate: SpatialHazardCandidate, rawLabel: String): String {
@@ -152,6 +164,8 @@ internal object LiveDistanceAndSpeechFormatter {
         return "$name $direction $close"
     }
 
+    private const val LOW_TOP = 0.55f
+    private const val HIGH_BOTTOM = 0.45f
     private const val MIN_HEIGHT = 0.05f
     private const val IMMEDIATE_H = 0.65f
     private const val NEAR_H = 0.40f

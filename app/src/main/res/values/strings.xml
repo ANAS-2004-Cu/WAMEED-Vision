@@ -40,4 +40,5 @@
     <string name="main_describe_button">إيه قدامي؟</string>
     <string name="main_listening">سامعك… اتكلم بعد الصفارة</string>
     <string name="main_not_heard">مسمعتش كويس، جرب تاني</string>
+    <string name="main_mic_failed">المايك مش شغال، صور الرسالة دي وابعتها</string>
 </resources>

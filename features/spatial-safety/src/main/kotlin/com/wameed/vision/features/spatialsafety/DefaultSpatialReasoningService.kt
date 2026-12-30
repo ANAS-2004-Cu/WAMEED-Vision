@@ -124,6 +124,7 @@ class DefaultSpatialReasoningService(
             validity = evaluatedValidity,
             confidence = obs.confidence,
             uncertaintyReasons = reasons,
+            boundingBox = obs.boundingBox,
         )
     }
 

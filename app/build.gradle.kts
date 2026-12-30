@@ -176,8 +176,8 @@ android {
 
     defaultConfig {
         applicationId = "com.wameed.vision"
-        versionCode = 4
-        versionName = "0.4.0"
+        versionCode = 5
+        versionName = "0.5.0"
         ndk {
             // Phones only; x86 ChromeOS would add another copy of the speech libraries.
             //noinspection ChromeOsAbiSupport

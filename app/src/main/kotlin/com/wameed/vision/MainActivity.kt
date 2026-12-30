@@ -116,7 +116,13 @@ class MainActivity : ComponentActivity() {
         findViewById<Button>(R.id.grantPermissionsButton).setOnClickListener { requestRequiredPermissions() }
         findViewById<Button>(R.id.startAwarenessButton).setOnClickListener { startAwarenessSession() }
         findViewById<Button>(R.id.stopAwarenessButton).setOnClickListener { stopAwarenessSession() }
-        findViewById<Button>(R.id.pushToTalkButton).setOnClickListener { handlePushToTalk() }
+        findViewById<Button>(R.id.pushToTalkButton).apply {
+            setOnClickListener { handlePushToTalk() }
+            setOnLongClickListener {
+                handlePushToTalk()
+                true
+            }
+        }
         val registerButton = findViewById<Button>(R.id.registerPersonButton)
         registerButton.setOnClickListener { handleRegisterPerson() }
         registerButton.visibility =

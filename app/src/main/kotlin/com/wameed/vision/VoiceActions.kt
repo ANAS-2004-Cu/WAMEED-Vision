@@ -31,9 +31,11 @@ private fun LivePipelineRuntimeBridge.describeScene(
             "مش شايف حاجة أعرفها، بس ده مش معناه إن الطريق فاضي" to
                 "I see nothing I recognise, which does not mean the path is clear"
         else -> {
-            val visible = boxes.take(MAX_DESCRIBED_OBJECTS)
-            visible.joinToString("، ") {
-                "${LiveDistanceAndSpeechFormatter.arabicObjectLabel(it.label)} ${it.directionLabel}"
+            val visible = mostImportant(boxes)
+            visible.joinToString("، ") { box ->
+                val name = LiveDistanceAndSpeechFormatter.arabicObjectLabel(box.label)
+                val height = LiveDistanceAndSpeechFormatter.arabicHeight(box.topNormalized, box.bottomNormalized)
+                listOf("$name ${box.directionLabel}", height).filter { it.isNotEmpty() }.joinToString("، ")
             } to visible.joinToString(", ") { it.label }
         }
     }
@@ -41,4 +43,15 @@ private fun LivePipelineRuntimeBridge.describeScene(
     onText(arabic)
 }
 
-private const val MAX_DESCRIBED_OBJECTS = 3
+/** The two things that matter most: the nearest (largest in view) and most central ones come first. */
+internal fun mostImportant(
+    boxes: List<com.wameed.vision.presentation.DetectedBoxUiModel>,
+): List<com.wameed.vision.presentation.DetectedBoxUiModel> = boxes.sortedByDescending {
+    val height = it.bottomNormalized - it.topNormalized
+    val offCentre = kotlin.math.abs((it.leftNormalized + it.rightNormalized) / 2f - CENTRE)
+    height - offCentre * OFF_CENTRE_PENALTY
+}.take(MAX_DESCRIBED_OBJECTS)
+
+private const val CENTRE = 0.5f
+private const val OFF_CENTRE_PENALTY = 0.5f
+private const val MAX_DESCRIBED_OBJECTS = 2

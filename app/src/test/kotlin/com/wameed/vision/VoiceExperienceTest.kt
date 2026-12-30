@@ -41,7 +41,7 @@ class VoiceExperienceTest {
         val memory = AlertMemory()
         assertTrue(memory.say(ProximityBand.NEAR, 0L))
         assertFalse(memory.say(ProximityBand.NEAR, 500L, "person"))
-        assertTrue(memory.say(ProximityBand.NEAR, 2_500L, "person"))
+        assertTrue(memory.say(ProximityBand.NEAR, 5_500L, "person"))
     }
 
     @Test
@@ -73,7 +73,10 @@ class VoiceExperienceTest {
                 }
             }
         }
-        phrases.forEach { sentence ->
+        val heights = listOf(0.6f to 0.9f, 0.1f to 0.4f).map { (top, bottom) ->
+            "كرسي قدامك، " + LiveDistanceAndSpeechFormatter.arabicHeight(top, bottom)
+        }
+        (phrases + heights).forEach { sentence ->
             val clips = catalog.clipsFor(sentence)
             assertNotNull(sentence, clips)
             assertTrue(sentence, clips!!.all { File(directory, it).length() > 0 })
@@ -82,5 +85,22 @@ class VoiceExperienceTest {
         messages.forEach { assertNotNull(it.arabic, catalog.clipsFor(it.arabic)) }
         assertNotNull(catalog.clipsFor("شخص قدامك، كرسي على اليمين"))
         assertNull(catalog.clipsFor("شخص قدامك، كلام مش مسجل"))
+    }
+
+    @Test
+    fun `a second ordinary object waits, something about to be touched does not`() {
+        val memory = AlertMemory()
+        memory.markSpoken("chair", RelativeDirection.CENTER_AHEAD, ProximityBand.NEAR, 0L)
+        assertFalse(memory.shouldSpeak("person", RelativeDirection.LEFT, ProximityBand.NEAR, 3_000L))
+        assertTrue(memory.shouldSpeak("person", RelativeDirection.LEFT, ProximityBand.NEAR, 5_000L))
+        val immediate = ProximityBand.IMMEDIATE_CONTACT_RISK
+        assertTrue(memory.shouldSpeak("car", RelativeDirection.CENTER_AHEAD, immediate, 2_000L))
+    }
+
+    @Test
+    fun `height is only said when the object is clearly low or high`() {
+        assertEquals("", LiveDistanceAndSpeechFormatter.arabicHeight(0.2f, 0.9f))
+        assertTrue(LiveDistanceAndSpeechFormatter.arabicHeight(0.6f, 0.9f).startsWith("تحت"))
+        assertTrue(LiveDistanceAndSpeechFormatter.arabicHeight(0.1f, 0.4f).startsWith("فوق"))
     }
 }

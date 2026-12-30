@@ -5,7 +5,8 @@ import com.wameed.vision.core.contracts.spatial.RelativeDirection
 
 /**
  * Remembers what was already said so a standing obstacle is not repeated every few seconds. An alert is spoken
- * when the object is new, when it got closer, or after a long reminder interval.
+ * when the object is new, when it got closer, or after a long reminder interval. Only something about to be
+ * touched may cut the quiet time between two alerts; everything else waits its turn.
  */
 internal class AlertMemory {
     private data class Entry(val band: ProximityBand, val spokenAtMs: Long, var seenAtMs: Long)
@@ -23,10 +24,11 @@ internal class AlertMemory {
     fun shouldSpeak(label: String, direction: RelativeDirection, band: ProximityBand, nowMs: Long): Boolean {
         val entry = entries[key(label, direction)]?.takeIf { nowMs - it.seenAtMs <= FORGET_AFTER_MS }
         val closer = entry != null && rank(band) > rank(entry.band)
-        val urgent = closer && band == ProximityBand.IMMEDIATE_CONTACT_RISK
-        val quiet = lastSpokenAtMs?.let { nowMs - it >= QUIET_GAP_MS } ?: true
+        val urgent = band == ProximityBand.IMMEDIATE_CONTACT_RISK && (entry == null || closer)
+        val sinceLast = lastSpokenAtMs?.let { nowMs - it } ?: Long.MAX_VALUE
+        val quiet = sinceLast >= QUIET_GAP_MS
         val due = entry == null || closer || nowMs - entry.spokenAtMs >= reminderAfter(band)
-        return due && (quiet || urgent)
+        return due && (quiet || (urgent && sinceLast >= URGENT_GAP_MS))
     }
 
     @Synchronized
@@ -63,7 +65,8 @@ internal class AlertMemory {
 
     private companion object {
         const val RANK_IMMEDIATE = 3
-        const val QUIET_GAP_MS = 2_000L
+        const val QUIET_GAP_MS = 5_000L
+        const val URGENT_GAP_MS = 1_500L
         const val FORGET_AFTER_MS = 5_000L
         const val REMIND_IMMEDIATE_MS = 8_000L
         const val REMIND_MS = 20_000L

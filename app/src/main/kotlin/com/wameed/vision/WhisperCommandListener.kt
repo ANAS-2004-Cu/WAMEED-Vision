@@ -7,6 +7,7 @@ import android.media.AudioManager
 import android.media.AudioRecord
 import android.media.MediaRecorder
 import android.media.ToneGenerator
+import android.util.Log
 import com.k2fsa.sherpa.onnx.FeatureConfig
 import com.k2fsa.sherpa.onnx.OfflineModelConfig
 import com.k2fsa.sherpa.onnx.OfflineRecognizer
@@ -25,28 +26,27 @@ internal class WhisperCommandListener(private val context: Context) {
     }
     private val listening = AtomicBoolean(false)
 
-    // Loading takes seconds, so it happens once on the worker thread. Null means this device cannot run it.
-    private val recognizer: OfflineRecognizer? by lazy { runCatching(::createRecognizer).getOrNull() }
+    // Loading takes seconds, so it happens once on the worker thread. A failure is kept to show it to the user.
+    private val recognizer: Result<OfflineRecognizer> by lazy {
+        runCatching(::createRecognizer).onFailure { Log.e(TAG, "speech model failed to load", it) }
+    }
 
     fun preload() {
         worker.execute { recognizer }
     }
 
-    /** [onUnavailable] is called when the model or microphone cannot be used, so the caller can fall back. */
-    fun listen(onText: (String) -> Unit, onSilence: () -> Unit, onUnavailable: () -> Unit) {
+    /** [onUnavailable] says why the model or microphone cannot be used, in words that can be reported back. */
+    fun listen(onText: (String) -> Unit, onSilence: () -> Unit, onUnavailable: (String) -> Unit) {
         if (!listening.compareAndSet(false, true)) return
         worker.execute {
             try {
-                val engine = recognizer
-                val samples = if (engine == null) null else record()
-                when {
-                    engine == null || samples == null -> onUnavailable()
-                    samples.isEmpty() -> onSilence()
-                    else -> {
-                        val text = transcribe(engine, samples)
-                        if (text.isBlank()) onSilence() else onText(text)
-                    }
-                }
+                val engine = recognizer.getOrElse { error("speech model: ${it.javaClass.simpleName} ${it.message}") }
+                val samples = record()
+                val text = if (samples.isEmpty()) "" else transcribe(engine, samples)
+                if (text.isBlank()) onSilence() else onText(text)
+            } catch (expected: IllegalStateException) {
+                Log.e(TAG, "listening failed", expected)
+                onUnavailable(expected.message.orEmpty())
             } finally {
                 listening.set(false)
             }
@@ -64,25 +64,27 @@ internal class WhisperCommandListener(private val context: Context) {
         }
     }
 
-    /** Null if the microphone cannot be opened, empty if nobody spoke. RECORD_AUDIO is checked by the caller. */
+    /** Empty if nobody spoke. RECORD_AUDIO is checked by the caller. */
+    private fun record(): FloatArray {
+        beep()
+        // Some phones refuse the recognition source, so the plain microphone is tried after it.
+        return runCatching { record(MediaRecorder.AudioSource.VOICE_RECOGNITION) }
+            .getOrElse { record(MediaRecorder.AudioSource.MIC) }
+    }
+
     @SuppressLint("MissingPermission")
-    private fun record(): FloatArray? {
-        val recorder = runCatching {
-            AudioRecord(
-                MediaRecorder.AudioSource.VOICE_RECOGNITION,
-                SAMPLE_RATE,
-                AudioFormat.CHANNEL_IN_MONO,
-                AudioFormat.ENCODING_PCM_16BIT,
-                SAMPLE_RATE * Short.SIZE_BYTES,
-            )
-        }.getOrNull()
-        if (recorder?.state != AudioRecord.STATE_INITIALIZED) {
-            recorder?.release()
-            return null
-        }
+    private fun record(source: Int): FloatArray {
+        val recorder = AudioRecord(
+            source,
+            SAMPLE_RATE,
+            AudioFormat.CHANNEL_IN_MONO,
+            AudioFormat.ENCODING_PCM_16BIT,
+            SAMPLE_RATE * Short.SIZE_BYTES,
+        )
         return try {
-            beep()
+            check(recorder.state == AudioRecord.STATE_INITIALIZED) { "microphone did not open" }
             recorder.startRecording()
+            check(recorder.recordingState == AudioRecord.RECORDSTATE_RECORDING) { "microphone did not start" }
             capture(recorder)
         } finally {
             recorder.release()
@@ -95,8 +97,10 @@ internal class WhisperCommandListener(private val context: Context) {
         val collected = ArrayList<Float>()
         do {
             val read = recorder.read(chunk, 0, chunk.size)
+            check(read > 0) { "microphone read error $read" }
             for (i in 0 until read) collected.add(chunk[i] / PCM_SCALE)
-        } while (read > 0 && !endpointer.accept(chunk, read))
+        } while (!endpointer.accept(chunk, read))
+        check(collected.any { it != 0f }) { "microphone gives only silence (muted by the phone)" }
         return if (endpointer.heardSpeech) collected.toFloatArray() else FloatArray(0)
     }
 
@@ -128,6 +132,7 @@ internal class WhisperCommandListener(private val context: Context) {
     )
 
     private companion object {
+        const val TAG = "WameedSpeech"
         const val SAMPLE_RATE = 16_000
         const val FEATURE_DIM = 80
         const val CHUNKS_PER_SECOND = 10

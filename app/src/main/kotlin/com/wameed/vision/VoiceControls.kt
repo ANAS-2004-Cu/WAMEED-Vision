@@ -2,6 +2,7 @@ package com.wameed.vision
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.view.GestureDetector
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
@@ -20,7 +21,7 @@ internal class VoiceControls(
         appShell.speechListener.listen(
             onText = { text -> activity.runOnUiThread { handleTranscript(text) } },
             onSilence = { activity.runOnUiThread { reportNotHeard() } },
-            onUnavailable = { activity.runOnUiThread { listenWithSystemRecognizer() } },
+            onUnavailable = { reason -> activity.runOnUiThread { reportUnavailable(reason) } },
         )
     }
 
@@ -31,12 +32,15 @@ internal class VoiceControls(
         ) { summary -> activity.runOnUiThread { showStatus(summary) } }
     }
 
-    /** Used only when the in-app model cannot run on this device. */
-    private fun listenWithSystemRecognizer() {
-        appShell.offlineAsrAdapter.startPushToTalkRecognition(
-            onRecognized = { transcript -> handleTranscript(transcript) },
-            onError = { activity.runOnUiThread { reportNotHeard() } },
-        )
+    /** The reason stays on screen so it can be photographed and reported. */
+    private fun reportUnavailable(reason: String) {
+        appShell.liveBridge.announcer.say("المايك مش شغال", "The microphone is not working")
+        showStatus(activity.getString(R.string.main_mic_failed))
+        AlertDialog.Builder(activity)
+            .setTitle(R.string.main_mic_failed)
+            .setMessage(reason)
+            .setPositiveButton(android.R.string.ok, null)
+            .show()
     }
 
     private fun reportNotHeard() {
