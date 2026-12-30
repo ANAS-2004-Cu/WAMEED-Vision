@@ -4,7 +4,12 @@ import com.wameed.vision.core.contracts.spatial.ProximityBand
 import com.wameed.vision.core.contracts.spatial.RelativeDirection
 
 /** One thing the camera sees in the current frame. */
-internal data class Sighting(val label: String, val direction: RelativeDirection, val band: ProximityBand)
+internal data class Sighting(
+    val label: String,
+    val direction: RelativeDirection,
+    val band: ProximityBand,
+    val closing: Closing = Closing.NO,
+)
 
 /** What deserves to be said now. Only [interrupts] may cut a sentence that is already playing. */
 internal data class Decision(val index: Int, val interrupts: Boolean)
@@ -14,7 +19,8 @@ internal data class Decision(val index: Int, val interrupts: Boolean)
  * - vehicles matter on any side, things that can be walked into only when close and ahead;
  * - screens, cups, phones and other things nobody trips over are never volunteered;
  * - something must be seen twice before it is mentioned, so detector flicker stays silent;
- * - once said, it is not repeated until it gets much closer, leaves and returns, or a long time passes.
+ * - once said it stays said, even if the phone looks away and back, until it gets much closer, starts coming
+ *   towards a standing user, or has been gone for a good while.
  *
  * The user can still ask what is in front of them and hear about everything.
  */
@@ -23,7 +29,7 @@ internal class AttentionAgent(private val explain: (String) -> Unit = {}) {
         var seenAtMs: Long,
         var sightings: Int = 0,
         var saidBand: ProximityBand? = null,
-        var saidAtMs: Long = 0L,
+        var saidComing: Boolean = false,
     )
 
     private val memory = HashMap<String, Memory>()
@@ -32,9 +38,10 @@ internal class AttentionAgent(private val explain: (String) -> Unit = {}) {
 
     @Synchronized
     fun decide(view: List<Sighting>, nowMs: Long): Decision? {
-        memory.values.removeAll { nowMs - it.seenAtMs > FORGET_AFTER_MS }
+        memory.values.removeAll { nowMs - it.seenAtMs > if (it.saidBand == null) FLICKER_MS else REMEMBER_SAID_MS }
         view.map(::key).distinct().forEach { key ->
             val entry = memory.getOrPut(key) { Memory(nowMs) }
+            if (nowMs - entry.seenAtMs > FLICKER_MS) entry.sightings = 0
             entry.seenAtMs = nowMs
             entry.sightings++
         }
@@ -51,7 +58,7 @@ internal class AttentionAgent(private val explain: (String) -> Unit = {}) {
     fun said(sighting: Sighting, nowMs: Long) {
         memory[key(sighting)]?.let {
             it.saidBand = sighting.band
-            it.saidAtMs = nowMs
+            it.saidComing = it.saidComing || sighting.closing == Closing.IT_COMES
         }
         lastSaidAtMs = nowMs
     }
@@ -79,12 +86,15 @@ internal class AttentionAgent(private val explain: (String) -> Unit = {}) {
         val unnamed = !vehicle && label !in WALK_INTO && sighting.band != ProximityBand.IMMEDIATE_CONTACT_RISK
         return when {
             label in HARMLESS -> Verdict.HARMLESS
-            !close && !(vehicle && sighting.band == ProximityBand.MID_RANGE) -> Verdict.FAR
+            !close && !isWorthEarlyWarning(sighting) -> Verdict.FAR
             !vehicle && !ahead -> Verdict.ASIDE
             unnamed -> Verdict.UNNAMED_NOT_TOUCHING
             else -> timing(sighting, nowMs)
         }
     }
+
+    private fun isWorthEarlyWarning(sighting: Sighting): Boolean = sighting.band == ProximityBand.MID_RANGE &&
+        (sighting.label.lowercase() in VEHICLES || sighting.closing == Closing.IT_COMES)
 
     private fun timing(sighting: Sighting, nowMs: Long): Verdict {
         val entry = memory.getValue(key(sighting))
@@ -92,7 +102,7 @@ internal class AttentionAgent(private val explain: (String) -> Unit = {}) {
         val said = entry.saidBand
         val newsworthy = said == null ||
             (sighting.band == ProximityBand.IMMEDIATE_CONTACT_RISK && said != ProximityBand.IMMEDIATE_CONTACT_RISK) ||
-            nowMs - entry.saidAtMs >= REMIND_AFTER_MS
+            (sighting.closing == Closing.IT_COMES && !entry.saidComing)
         val sinceLast = lastSaidAtMs?.let { nowMs - it } ?: Long.MAX_VALUE
         val seenEnough = urgent || entry.sightings >= SIGHTINGS_NEEDED
         val quiet = sinceLast >= if (urgent) URGENT_GAP_MS else QUIET_GAP_MS
@@ -118,11 +128,8 @@ internal class AttentionAgent(private val explain: (String) -> Unit = {}) {
         return kind + distance + centred
     }
 
-    private fun key(sighting: Sighting): String {
-        val label = sighting.label.lowercase()
-        // A car on the other side is another car; a chair that shifts in the picture is the same chair.
-        return if (label in VEHICLES) "$label|${sighting.direction}" else label
-    }
+    // Direction is left out on purpose: turning the phone moves the same object to another side.
+    private fun key(sighting: Sighting): String = sighting.label.lowercase()
 
     private enum class Verdict(val reason: String) {
         HARMLESS("مش خطر، ساكت"),
@@ -151,8 +158,8 @@ internal class AttentionAgent(private val explain: (String) -> Unit = {}) {
         const val SIGHTINGS_NEEDED = 2
         const val QUIET_GAP_MS = 6_000L
         const val URGENT_GAP_MS = 2_000L
-        const val FORGET_AFTER_MS = 8_000L
-        const val REMIND_AFTER_MS = 30_000L
+        const val FLICKER_MS = 4_000L
+        const val REMEMBER_SAID_MS = 90_000L
         const val VEHICLE_WEIGHT = 100
         const val IMMEDIATE_WEIGHT = 20
         const val NEAR_WEIGHT = 10

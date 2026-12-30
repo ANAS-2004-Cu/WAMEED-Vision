@@ -147,6 +147,15 @@ internal object LiveDistanceAndSpeechFormatter {
         return if (height.isEmpty()) sentence else "$sentence، $height"
     }
 
+    /** What to add when the gap is closing; empty when it is not. */
+    fun arabicClosing(rawLabel: String, closing: Closing): String = when (closing) {
+        Closing.NO -> ""
+        Closing.YOU_GO -> "إنت بتقرب"
+        Closing.IT_COMES -> if (rawLabel.lowercase() in FEMININE) "بتقرب منك" else "بيقرب منك"
+    }
+
+    private val FEMININE = setOf("car", "truck", "bicycle")
+
     /**
      * Where the thing sits in the picture, with the phone held upright: entirely in the lower part is low,
      * entirely in the upper part is high, and anything spanning the middle is left unsaid.

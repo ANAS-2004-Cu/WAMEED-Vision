@@ -118,4 +118,63 @@ class VoiceExperienceTest {
         assertTrue(LiveDistanceAndSpeechFormatter.arabicHeight(0.6f, 0.9f).startsWith("تحت"))
         assertTrue(LiveDistanceAndSpeechFormatter.arabicHeight(0.1f, 0.4f).startsWith("فوق"))
     }
+
+    @Test
+    fun `looking away and back does not repeat what was already said`() {
+        val agent = AttentionAgent()
+        val chair = Sighting("chair", ahead, near)
+        agent.at(0L, chair)
+        assertEquals("chair", agent.at(500L, chair))
+        assertNull(agent.at(20_000L, chair))
+        assertNull(agent.at(21_000L, chair))
+        // Gone for longer than it is remembered: worth saying again.
+        assertNull(agent.at(200_000L, chair))
+        assertEquals("chair", agent.at(200_500L, chair))
+    }
+
+    @Test
+    fun `someone starting to come closer is news even if already mentioned`() {
+        val agent = AttentionAgent()
+        val person = Sighting("person", ahead, near)
+        agent.at(0L, person)
+        agent.at(500L, person)
+        agent.at(8_000L, person)
+        assertEquals("person", agent.at(10_000L, person.copy(closing = Closing.IT_COMES)))
+        assertNull(agent.at(20_000L, person.copy(closing = Closing.IT_COMES)))
+    }
+
+    @Test
+    fun `a growing person is coming when the user stands and approached when the user walks`() {
+        fun run(walking: Boolean, turnRate: Float = 0f): Closing {
+            val estimator = ApproachEstimator()
+            return (0..8).map { step ->
+                val time = step * 250L
+                val shake = if (walking && step % 2 == 0) 3f else 0f
+                estimator.onMotion(9.8f + shake, turnRate, time)
+                estimator.closing(mapOf("person" to 0.3f + step * 0.04f), time).getValue("person")
+            }.last()
+        }
+        assertEquals(Closing.IT_COMES, run(walking = false))
+        assertEquals(Closing.YOU_GO, run(walking = true))
+        assertEquals(Closing.NO, run(walking = false, turnRate = 3f))
+    }
+
+    @Test
+    fun `commands are recognised from what the recognizer really wrote for Egyptian speech`() {
+        val read = listOf("اترى", "اعرو", "أعر المكتو", "أعر المكتوب", "إقرأ", "اعر الورأدي")
+        val describe = listOf("ايه العدام", "أدام إي", "ودامي", "في حاجة الدام", "أوصف الحوالي", "أوسف الحواليك")
+        read.forEach { assertEquals(it, "READ_TEXT_OCR", SpokenCommandMatcher.match(it)) }
+        describe.forEach { assertEquals(it, "DESCRIBE_ENVIRONMENT", SpokenCommandMatcher.match(it)) }
+        assertEquals("STOP_SPEAKING", SpokenCommandMatcher.match("أسكو"))
+        assertNull(SpokenCommandMatcher.match("صباح الخير"))
+    }
+
+    @Test
+    fun `the closing words have recorded clips`() {
+        val catalog = VoiceClipCatalog(File("src/main/assets/voice/index.tsv").readText())
+        listOf("person" to Closing.IT_COMES, "car" to Closing.IT_COMES, "chair" to Closing.YOU_GO).forEach {
+            val words = LiveDistanceAndSpeechFormatter.arabicClosing(it.first, it.second)
+            assertNotNull(words, catalog.clipsFor("شخص قدامك، $words"))
+        }
+    }
 }

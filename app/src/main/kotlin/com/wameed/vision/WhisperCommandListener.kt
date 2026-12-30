@@ -15,6 +15,7 @@ import com.k2fsa.sherpa.onnx.OfflineRecognizerConfig
 import com.k2fsa.sherpa.onnx.OfflineWhisperModelConfig
 import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
+import kotlin.math.abs
 
 /**
  * Push-to-talk recognition with Whisper running inside the app (no Google services, no network).
@@ -42,7 +43,7 @@ internal class WhisperCommandListener(private val context: Context) {
             try {
                 val engine = recognizer.getOrElse { error("speech model: ${it.javaClass.simpleName} ${it.message}") }
                 val samples = record()
-                val text = if (samples.isEmpty()) "" else transcribe(engine, samples)
+                val text = if (samples.isEmpty()) "" else transcribe(engine, louder(samples))
                 if (text.isBlank()) onSilence() else onText(text)
             } catch (expected: IllegalStateException) {
                 Log.e(TAG, "listening failed", expected)
@@ -101,7 +102,18 @@ internal class WhisperCommandListener(private val context: Context) {
             for (i in 0 until read) collected.add(chunk[i] / PCM_SCALE)
         } while (!endpointer.accept(chunk, read))
         check(collected.any { it != 0f }) { "microphone gives only silence (muted by the phone)" }
+        val peak = collected.maxOf { abs(it) }
+        ThinkingLog.add(
+            "المايك: ${collected.size / SAMPLE_RATE_PER_TENTH / CHUNKS_PER_SECOND.toFloat()} ثانية، " +
+                "أعلى صوت ${(peak * PERCENT).toInt()}%، ${if (endpointer.heardSpeech) "فيه كلام" else "مفيش كلام"}",
+        )
         return if (endpointer.heardSpeech) collected.toFloatArray() else FloatArray(0)
+    }
+
+    /** Some phones record very quietly; the recognizer does much better at a normal level. */
+    private fun louder(samples: FloatArray): FloatArray {
+        val gain = (TARGET_PEAK / samples.maxOf { abs(it) }).coerceIn(1f, MAX_GAIN)
+        return FloatArray(samples.size) { samples[it] * gain }
     }
 
     private fun beep() {
@@ -138,6 +150,10 @@ internal class WhisperCommandListener(private val context: Context) {
         const val CHUNKS_PER_SECOND = 10
         const val DECODE_THREADS = 4
         const val PCM_SCALE = 32_768f
+        const val SAMPLE_RATE_PER_TENTH = 1_600
+        const val PERCENT = 100
+        const val TARGET_PEAK = 0.9f
+        const val MAX_GAIN = 20f
         const val BEEP_VOLUME = 80
         const val BEEP_MS = 150
         const val BEEP_SETTLE_MS = 100

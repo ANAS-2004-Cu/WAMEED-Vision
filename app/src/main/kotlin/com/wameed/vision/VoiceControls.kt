@@ -69,9 +69,10 @@ internal class VoiceControls(
                 transcriptSeedHint = transcript,
             ),
         )
-        val intent = outcome.value?.intentName ?: "UNKNOWN_INTENT"
+        val parsed = outcome.value?.intentName ?: "UNKNOWN_INTENT"
+        val intent = if (parsed == "UNKNOWN_INTENT") SpokenCommandMatcher.match(transcript) ?: parsed else parsed
         ThinkingLog.add("فهمت: $intent")
-        perform(intent)
+        if (intent == "STOP_SPEAKING") appShell.ttsEngine.stopImmediately("spoken_stop") else perform(intent)
     }
 
     private companion object {

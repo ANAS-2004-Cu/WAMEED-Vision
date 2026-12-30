@@ -7,6 +7,7 @@ import android.content.ClipboardManager
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Bundle
+import android.os.SystemClock
 import android.view.View
 import android.view.WindowManager
 import android.widget.Button
@@ -56,6 +57,7 @@ class MainActivity : ComponentActivity() {
     private var previewAttached: Boolean = false
     private var lastHeadline: String? = null
     private var reportedHealth: AwarenessHealth = AwarenessHealth.STARTING
+    private val healthSaidAt = HashMap<AwarenessHealth, Long>()
 
     private val permissionLauncher = registerForActivityResult(
         ActivityResultContracts.RequestMultiplePermissions(),
@@ -226,7 +228,10 @@ class MainActivity : ComponentActivity() {
                     if (screenSystemConsole.visibility == View.VISIBLE) thinkingLogView.text = ThinkingLog.text()
                     val status = appShell.liveBridge.health.status()
                     val running = appShell.accessibilityStateHolder.uiState.value.activeAwarenessRunning
-                    val changed = running && status != AwarenessHealth.STARTING && status != reportedHealth
+                    // A status that flickers is said once, not every time it comes back.
+                    val recently = SystemClock.elapsedRealtime() - (healthSaidAt[status] ?: -HEALTH_REPEAT_MS)
+                    val changed = running && status != AwarenessHealth.STARTING && status != reportedHealth &&
+                        recently >= HEALTH_REPEAT_MS
                     if (changed && appShell.liveBridge.announcer.say(
                             status.arabic,
                             status.english,
@@ -234,6 +239,7 @@ class MainActivity : ComponentActivity() {
                         )
                     ) {
                         reportedHealth = status
+                        healthSaidAt[status] = SystemClock.elapsedRealtime()
                         ThinkingLog.add("حالة المساعد: ${status.arabic}")
                         statusView.text = status.arabic
                     }
@@ -355,6 +361,7 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         private const val HEALTH_POLL_MS = 1_000L
+        private const val HEALTH_REPEAT_MS = 60_000L
         private const val MIN_TOUCH_HEIGHT_PX = 96
     }
 }

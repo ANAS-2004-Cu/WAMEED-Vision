@@ -58,6 +58,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.atomic.AtomicBoolean
 import java.util.concurrent.atomic.AtomicLong
 import java.util.concurrent.atomic.AtomicReference
+import kotlin.math.sqrt
 
 internal data class RuntimeBridgeDeps(
     val clock: Clock,
@@ -99,6 +100,7 @@ internal class LivePipelineRuntimeBridge(
     private val detectorDiagNoteRef = AtomicReference("Standby")
     private val processingBusy = AtomicBoolean(false)
     val attention = AttentionAgent(ThinkingLog::add)
+    private val approach = ApproachEstimator()
     private val lastFaceSpokenMsRef = AtomicLong(0L)
     private val lastFaceNameRef = AtomicReference<String?>(null)
 
@@ -366,8 +368,8 @@ internal class LivePipelineRuntimeBridge(
                 it.decisionState == SafetyDecisionState.POTENTIAL_HAZARD
         } ?: return
         val candidates = latestSpatialRef.get()?.hazardCandidates.orEmpty()
-        val view = candidates.map { Sighting(labelOf(deps, it), it.direction, it.proximityBand) }
         val nowMs = deps.clock.monotonicMillis()
+        val view = sightings(candidates, nowMs)
         val decision = attention.decide(view, nowMs) ?: return
         val spoken = speakViaTts(
             deps,
@@ -381,13 +383,29 @@ internal class LivePipelineRuntimeBridge(
                 },
                 interruptible = !decision.interrupts,
                 deduplicationKey = alert.userGuidanceKey,
-                textPayload = hazardSentence(deps, candidates[decision.index], view[decision.index].label),
+                textPayload = sentenceFor(deps, candidates[decision.index], view[decision.index]),
                 createdAtMonotonicMs = nowMs,
             ),
         )
         if (spoken) {
             attention.said(view[decision.index], nowMs)
-            ThinkingLog.add("قلت: ${hazardSentence(deps, candidates[decision.index], view[decision.index].label)}")
+            ThinkingLog.add("قلت: ${sentenceFor(deps, candidates[decision.index], view[decision.index])}")
+        }
+    }
+
+    private fun sightings(candidates: List<SpatialHazardCandidate>, nowMs: Long): List<Sighting> {
+        val motion = deps.sensorGateway.latestMotionSample.value
+        motion?.accelerationMps2?.let { a ->
+            val turn = motion.angularVelocityRadPerSec?.let { length(it.x, it.y, it.z) } ?: 0f
+            approach.onMotion(length(a.x, a.y, a.z), turn, nowMs)
+        }
+        val labels = candidates.map { labelOf(deps, it) }
+        val tallest = labels.zip(candidates)
+            .groupBy({ it.first }, { it.second.boundingBox?.let { box -> box.bottom - box.top } ?: 0f })
+            .mapValues { it.value.max() }
+        val closing = approach.closing(tallest, nowMs)
+        return candidates.mapIndexed { i, seen ->
+            Sighting(labels[i], seen.direction, seen.proximityBand, closing[labels[i]] ?: Closing.NO)
         }
     }
 
@@ -486,6 +504,15 @@ private fun labelOf(deps: RuntimeBridgeDeps, candidate: SpatialHazardCandidate):
         ?.value as? PerceptionBatchResult
     return batch?.detections
         ?.firstOrNull { "cand-${it.observationId}" == candidate.candidateId }?.label.orEmpty()
+}
+
+private fun length(x: Float, y: Float, z: Float): Float = sqrt(x * x + y * y + z * z)
+
+private fun sentenceFor(deps: RuntimeBridgeDeps, candidate: SpatialHazardCandidate, sighting: Sighting): String {
+    val base = hazardSentence(deps, candidate, sighting.label)
+    val closing = LiveDistanceAndSpeechFormatter.arabicClosing(sighting.label, sighting.closing)
+    val arabic = base.any { it in '\u0621'..'\u064A' }
+    return if (closing.isEmpty() || !arabic) base else "$base، $closing"
 }
 
 private fun hazardSentence(deps: RuntimeBridgeDeps, candidate: SpatialHazardCandidate, label: String): String =
