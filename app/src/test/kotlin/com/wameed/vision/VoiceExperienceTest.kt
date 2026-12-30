@@ -12,36 +12,61 @@ import java.io.File
 
 class VoiceExperienceTest {
     private val ahead = RelativeDirection.CENTER_AHEAD
+    private val near = ProximityBand.NEAR
+    private val touching = ProximityBand.IMMEDIATE_CONTACT_RISK
 
-    private fun AlertMemory.say(band: ProximityBand, nowMs: Long, label: String = "chair"): Boolean {
-        observe(label, ahead, nowMs)
-        val speak = shouldSpeak(label, ahead, band, nowMs)
-        if (speak) markSpoken(label, ahead, band, nowMs)
-        return speak
+    /** Shows the same view at each time and returns the label spoken there, if any. */
+    private fun AttentionAgent.at(nowMs: Long, vararg view: Sighting): String? {
+        val decision = decide(view.toList(), nowMs) ?: return null
+        said(view[decision.index], nowMs)
+        return view[decision.index].label
     }
 
     @Test
-    fun `a standing obstacle is announced once, then again only when closer or much later`() {
-        val memory = AlertMemory()
-        val spokenAt = (0L..19_000L step 500L).filter { memory.say(ProximityBand.NEAR, it) }
-        assertEquals(listOf(0L), spokenAt)
-        assertTrue(memory.say(ProximityBand.IMMEDIATE_CONTACT_RISK, 19_500L))
-        assertFalse(memory.say(ProximityBand.IMMEDIATE_CONTACT_RISK, 22_000L))
+    fun `screens and cups are never volunteered however close`() {
+        val agent = AttentionAgent()
+        val view = arrayOf(Sighting("tv", ahead, touching), Sighting("cup", ahead, touching))
+        assertNull(agent.at(0L, *view))
+        assertNull(agent.at(500L, *view))
     }
 
     @Test
-    fun `an object that left and came back is new again`() {
-        val memory = AlertMemory()
-        assertTrue(memory.say(ProximityBand.NEAR, 0L))
-        assertTrue(memory.say(ProximityBand.NEAR, 9_000L))
+    fun `a chair is mentioned once after it is seen twice, and again only when much closer`() {
+        val agent = AttentionAgent()
+        val chair = Sighting("chair", ahead, near)
+        assertNull(agent.at(0L, chair))
+        assertEquals("chair", agent.at(500L, chair))
+        (1..12).forEach { assertNull(agent.at(500L + it * 1_000L, chair)) }
+        assertEquals("chair", agent.at(13_500L, chair.copy(band = touching)))
+        assertNull(agent.at(21_000L, chair.copy(band = touching)))
     }
 
     @Test
-    fun `different objects are spaced apart`() {
-        val memory = AlertMemory()
-        assertTrue(memory.say(ProximityBand.NEAR, 0L))
-        assertFalse(memory.say(ProximityBand.NEAR, 500L, "person"))
-        assertTrue(memory.say(ProximityBand.NEAR, 5_500L, "person"))
+    fun `only the most important thing is spoken and the rest waits`() {
+        val agent = AttentionAgent()
+        val chair = Sighting("chair", ahead, near)
+        val car = Sighting("car", RelativeDirection.LEFT, near)
+        agent.at(0L, chair, car)
+        assertEquals("car", agent.at(500L, chair, car))
+        assertNull(agent.at(3_000L, chair, car))
+        assertEquals("chair", agent.at(6_500L, chair, car))
+    }
+
+    @Test
+    fun `only a vehicle about to hit may cut a sentence`() {
+        val agent = AttentionAgent()
+        assertTrue(agent.decide(listOf(Sighting("car", ahead, touching)), 0L)!!.interrupts)
+        val person = listOf(Sighting("person", ahead, touching))
+        agent.decide(person, 0L)
+        assertFalse(agent.decide(person, 500L)!!.interrupts)
+    }
+
+    @Test
+    fun `a chair off to the side is left alone`() {
+        val agent = AttentionAgent()
+        val side = Sighting("chair", RelativeDirection.RIGHT, near)
+        assertNull(agent.at(0L, side))
+        assertNull(agent.at(500L, side))
     }
 
     @Test
@@ -85,16 +110,6 @@ class VoiceExperienceTest {
         messages.forEach { assertNotNull(it.arabic, catalog.clipsFor(it.arabic)) }
         assertNotNull(catalog.clipsFor("شخص قدامك، كرسي على اليمين"))
         assertNull(catalog.clipsFor("شخص قدامك، كلام مش مسجل"))
-    }
-
-    @Test
-    fun `a second ordinary object waits, something about to be touched does not`() {
-        val memory = AlertMemory()
-        memory.markSpoken("chair", RelativeDirection.CENTER_AHEAD, ProximityBand.NEAR, 0L)
-        assertFalse(memory.shouldSpeak("person", RelativeDirection.LEFT, ProximityBand.NEAR, 3_000L))
-        assertTrue(memory.shouldSpeak("person", RelativeDirection.LEFT, ProximityBand.NEAR, 5_000L))
-        val immediate = ProximityBand.IMMEDIATE_CONTACT_RISK
-        assertTrue(memory.shouldSpeak("car", RelativeDirection.CENTER_AHEAD, immediate, 2_000L))
     }
 
     @Test

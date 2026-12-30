@@ -110,9 +110,9 @@ internal object LiveDistanceAndSpeechFormatter {
 
     fun arabicDirection(dir: RelativeDirection): String = when (dir) {
         RelativeDirection.CENTER_AHEAD -> "قدامك"
-        RelativeDirection.SLIGHT_LEFT -> "يميل شمال"
+        RelativeDirection.SLIGHT_LEFT -> "ناحية الشمال شوية"
         RelativeDirection.LEFT -> "على الشمال"
-        RelativeDirection.SLIGHT_RIGHT -> "يميل يمين"
+        RelativeDirection.SLIGHT_RIGHT -> "ناحية اليمين شوية"
         RelativeDirection.RIGHT -> "على اليمين"
         RelativeDirection.OVERHEAD -> "فوق"
         RelativeDirection.GROUND_LEVEL -> "على الأرض"
@@ -131,7 +131,7 @@ internal object LiveDistanceAndSpeechFormatter {
     )
 
     /** An unnamed or unmapped detection is still worth a warning, so it is spoken as a plain obstacle. */
-    fun arabicObjectLabel(rawLabel: String): String = arabicLabels[rawLabel.lowercase()] ?: "عائق"
+    fun arabicObjectLabel(rawLabel: String): String = arabicLabels[rawLabel.lowercase()] ?: "حاجة"
 
     // Spoken alerts deliberately carry no distance figure: box height cannot measure metres.
     fun buildArabicSafetyAlert(candidate: SpatialHazardCandidate, rawLabel: String): String {

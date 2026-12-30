@@ -27,8 +27,8 @@ ARABIC = re.compile("[\u0600-\u06FF]")
 def sentences():
     source = "\n".join(p.read_text(encoding="utf-8") for p in sorted(APP.glob("*.kt")))
     table = source.split("arabicLabels = mapOf(")[1].split("\n    )")[0]
-    labels = sorted(set(re.findall(r'to "([^"]+)"', table))) + ["عائق"]
-    directions = ["قدامك", "يميل شمال", "على الشمال", "يميل يمين", "على اليمين", "فوق", "على الأرض"]
+    labels = sorted(set(re.findall(r'to "([^"]+)"', table))) + ["حاجة"]
+    directions = ["قدامك", "ناحية الشمال شوية", "على الشمال", "ناحية اليمين شوية", "على اليمين", "فوق", "على الأرض"]
     found = [" ".join(filter(None, (label, way, near)))
              for label in labels for way in directions for near in ("", "قريب", "قريب جداً")]
     # Every other fixed message is an Arabic literal without interpolation in the app sources.

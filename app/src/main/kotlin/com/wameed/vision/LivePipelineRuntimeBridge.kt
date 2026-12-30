@@ -98,7 +98,7 @@ internal class LivePipelineRuntimeBridge(
     private val latestSpatialRef = AtomicReference<SpatialFrameAssessment?>(null)
     private val detectorDiagNoteRef = AtomicReference("Standby")
     private val processingBusy = AtomicBoolean(false)
-    val alertMemory = AlertMemory()
+    val attention = AttentionAgent()
     private val lastFaceSpokenMsRef = AtomicLong(0L)
     private val lastFaceNameRef = AtomicReference<String?>(null)
 
@@ -358,27 +358,33 @@ internal class LivePipelineRuntimeBridge(
         }
     }
 
+    /** The safety supervisor says whether the evidence is fresh; the attention agent says what to mention. */
     private fun maybeSpeakSafetyDirective() {
-        val directive = deps.speechPolicy.activeDirective().value
         val alert = latestAlertRef.get()?.takeIf {
-            (
-                it.decisionState == SafetyDecisionState.HAZARD_DETECTED ||
-                    it.decisionState == SafetyDecisionState.POTENTIAL_HAZARD
-                ) && it.userGuidanceKey == directive?.deduplicationKey
-        }
+            it.decisionState == SafetyDecisionState.HAZARD_DETECTED ||
+                it.decisionState == SafetyDecisionState.POTENTIAL_HAZARD
+        } ?: return
         val candidates = latestSpatialRef.get()?.hazardCandidates.orEmpty()
+        val view = candidates.map { Sighting(labelOf(deps, it), it.direction, it.proximityBand) }
         val nowMs = deps.clock.monotonicMillis()
-        candidates.forEach { alertMemory.observe(labelOf(deps, it), it.direction, nowMs) }
-        val candidate = candidates.firstOrNull { it.candidateId == alert?.primaryCandidateId }
-        if (directive == null || candidate == null) return
-
-        val label = labelOf(deps, candidate)
-        val band = candidate.proximityBand
-        if (alertMemory.shouldSpeak(label, candidate.direction, band, nowMs) &&
-            speakViaTts(deps, directive.copy(textPayload = hazardSentence(deps, candidate, label)))
-        ) {
-            alertMemory.markSpoken(label, candidate.direction, band, nowMs)
-        }
+        val decision = attention.decide(view, nowMs) ?: return
+        val spoken = speakViaTts(
+            deps,
+            SpeechDirective(
+                messageId = deps.idGenerator.nextOperationId(),
+                correlationId = alert.correlationId,
+                priorityClass = if (decision.interrupts) {
+                    SpeechPriorityClass.CRITICAL_SAFETY_ALERT
+                } else {
+                    SpeechPriorityClass.HIGH_PRIORITY_SAFETY_UPDATE
+                },
+                interruptible = !decision.interrupts,
+                deduplicationKey = alert.userGuidanceKey,
+                textPayload = hazardSentence(deps, candidates[decision.index], view[decision.index].label),
+                createdAtMonotonicMs = nowMs,
+            ),
+        )
+        if (spoken) attention.said(view[decision.index], nowMs)
     }
 
     private fun ensureLazySessionInitialized() {

@@ -171,7 +171,7 @@ class MainActivity : ComponentActivity() {
             previewAttached = true
         }
         appShell.liveBridge.health.reset()
-        appShell.liveBridge.alertMemory.clear()
+        appShell.liveBridge.attention.clear()
         reportedHealth = AwarenessHealth.STARTING
         val res = appShell.cameraSessionGateway.startSession(userInitiated = true)
         if (res is AppResult.Success) {
