@@ -25,9 +25,8 @@
     <string name="main_grant_permissions_button">اسمح بالكاميرا والمايك</string>
     <string name="main_permission_rationale">التطبيق محتاج الكاميرا علشان ينبهك، والمايك علشان يسمع أوامرك.</string>
     <string name="main_tab_live_vision">الكاميرا</string>
-    <string name="main_tab_oled_black">شاشة سودا</string>
-    <string name="main_tab_system_console">تفاصيل</string>
-    <string name="main_oled_hint">شاشة سودا لتوفير البطارية\nالتنبيهات شغالة.\nالمس أي مكان علشان ترجع الكاميرا.</string>
+    <string name="main_tab_system_console">السجل</string>
+    <string name="main_oled_hint">ثبّت صباعك عشان تتكلم\nدوستين ورا بعض عشان تقرا\nاسحب لفوق: إيه قدامي\nاسحب لتحت: اسكت</string>
     <string name="main_console_header">Execution &amp; System Activity Console</string>
     <string name="main_badge_standby">[مستني]</string>
     <string name="main_live_detection_standby"></string>
@@ -41,4 +40,9 @@
     <string name="main_listening">سامعك… اتكلم بعد الصفارة</string>
     <string name="main_not_heard">مسمعتش كويس، جرب تاني</string>
     <string name="main_mic_failed">المايك مش شغال، صور الرسالة دي وابعتها</string>
+    <string name="main_copy_log_button">انسخ السجل</string>
+    <string name="main_log_copied">السجل اتنسخ</string>
+    <string name="main_home_description">وميض. ثبّت صباعك عشان تتكلم، دوستين عشان تقرا</string>
+    <string name="main_action_describe">إيه قدامي</string>
+    <string name="main_action_stop">وقف المساعدة</string>
 </resources>

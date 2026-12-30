@@ -2,6 +2,9 @@ package com.wameed.vision
 
 import android.Manifest
 import android.app.AlertDialog
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Bundle
 import android.view.View
@@ -11,6 +14,7 @@ import android.widget.EditText
 import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.TextView
+import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.camera.view.PreviewView
@@ -46,8 +50,8 @@ class MainActivity : ComponentActivity() {
     private lateinit var consoleMemoryView: TextView
     private lateinit var consoleModelSafetyView: TextView
     private lateinit var consoleLogView: TextView
+    private lateinit var thinkingLogView: TextView
     private lateinit var tabLiveBtn: Button
-    private lateinit var tabOledBtn: Button
     private lateinit var tabConsoleBtn: Button
     private var previewAttached: Boolean = false
     private var lastHeadline: String? = null
@@ -87,14 +91,14 @@ class MainActivity : ComponentActivity() {
         consoleMemoryView = findViewById(R.id.consoleMemoryAndThermalText)
         consoleModelSafetyView = findViewById(R.id.consoleModelAndSafetyText)
         consoleLogView = findViewById(R.id.consoleActivityLogText)
+        thinkingLogView = findViewById(R.id.thinkingLogText)
         tabLiveBtn = findViewById(R.id.tabLiveVisionButton)
-        tabOledBtn = findViewById(R.id.tabOledBlackButton)
         tabConsoleBtn = findViewById(R.id.tabConsoleButton)
 
         val resolvedApp = application as? WameedApplication ?: return
         appShell = resolvedApp
         voiceControls = VoiceControls(this, appShell) { statusView.text = it }
-        appShell.accessibilityStateHolder.selectScreenTab(ActiveScreenTab.LIVE_VISION)
+        appShell.accessibilityStateHolder.selectScreenTab(ActiveScreenTab.OLED_BLACK_SAVER)
         bindControls()
         observeUiState()
         monitorAwarenessHealth()
@@ -129,34 +133,40 @@ class MainActivity : ComponentActivity() {
             if (appShell.liveBridge.faceHelper.identificationEnabled) View.VISIBLE else View.GONE
         findViewById<Button>(R.id.readTextOcrButton).setOnClickListener { voiceControls.perform("READ_TEXT_OCR") }
         findViewById<Button>(R.id.describeButton).setOnClickListener { voiceControls.perform("DESCRIBE_ENVIRONMENT") }
-        boundingBoxOverlay.onHoldAndDoubleTap(
-            onHold = ::handlePushToTalk,
-            onDoubleTap = { voiceControls.perform("READ_TEXT_OCR") },
+        bindBlindGestures(
+            listOf(boundingBoxOverlay, screenOledBlack),
+            BlindGestures(
+                onHold = ::handlePushToTalk,
+                onDoubleTap = { voiceControls.perform("READ_TEXT_OCR") },
+                onSwipeUp = { voiceControls.perform("DESCRIBE_ENVIRONMENT") },
+                onSwipeDown = { appShell.ttsEngine.stopImmediately("user_swipe_down") },
+            ),
+            onStopAssistant = ::stopAwarenessSession,
         )
-        findViewById<Button>(R.id.restoreCameraFromOledButton).setOnClickListener {
-            appShell.accessibilityStateHolder.selectScreenTab(ActiveScreenTab.LIVE_VISION)
-        }
-        screenOledBlack.setOnClickListener {
-            appShell.accessibilityStateHolder.selectScreenTab(ActiveScreenTab.LIVE_VISION)
-        }
-        tabLiveBtn.setOnClickListener {
-            appShell.accessibilityStateHolder.selectScreenTab(ActiveScreenTab.LIVE_VISION)
-        }
-        tabOledBtn.setOnClickListener {
-            appShell.accessibilityStateHolder.selectScreenTab(ActiveScreenTab.OLED_BLACK_SAVER)
-        }
-        tabConsoleBtn.setOnClickListener {
-            appShell.liveBridge.refreshConsoleSnapshot()
-            appShell.accessibilityStateHolder.selectScreenTab(ActiveScreenTab.SYSTEM_CONSOLE)
+        bindDeveloperViews()
+    }
+
+    private fun bindDeveloperViews() {
+        listOf(tabLiveBtn to ActiveScreenTab.LIVE_VISION, tabConsoleBtn to ActiveScreenTab.SYSTEM_CONSOLE)
+            .forEach { (button, tab) ->
+                button.setOnClickListener {
+                    val holder = appShell.accessibilityStateHolder
+                    val open = holder.uiState.value.activeTab == tab
+                    appShell.liveBridge.refreshConsoleSnapshot()
+                    thinkingLogView.text = ThinkingLog.text()
+                    holder.selectScreenTab(if (open) ActiveScreenTab.OLED_BLACK_SAVER else tab)
+                }
+            }
+        findViewById<Button>(R.id.copyLogButton).setOnClickListener {
+            val clip = ClipData.newPlainText("wameed-log", ThinkingLog.text())
+            getSystemService(ClipboardManager::class.java).setPrimaryClip(clip)
+            Toast.makeText(this, R.string.main_log_copied, Toast.LENGTH_SHORT).show()
         }
     }
 
     private fun requestRequiredPermissions() {
         permissionLauncher.launch(arrayOf(Manifest.permission.CAMERA, Manifest.permission.RECORD_AUDIO))
     }
-
-    private fun hasPermission(permission: String): Boolean =
-        ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
     private fun startAwarenessSession() {
         if (!hasPermission(Manifest.permission.CAMERA)) {
@@ -166,6 +176,8 @@ class MainActivity : ComponentActivity() {
         val sessionId = appShell.sessionEpochGuard.currentSessionId()
         appShell.contextStore.startSession(sessionId)
         appShell.sensorGateway.startMonitoring(sessionId)
+        // Without this the camera never opens on the black screen, where no preview is attached.
+        appShell.cameraXAdapter.useLifecycleOwner(this)
         if (!appShell.accessibilityStateHolder.uiState.value.isPreviewSuppressedForBattery) {
             appShell.cameraXAdapter.attachPreview(this, cameraPreviewView)
             previewAttached = true
@@ -211,6 +223,7 @@ class MainActivity : ComponentActivity() {
             repeatOnLifecycle(Lifecycle.State.RESUMED) {
                 while (true) {
                     delay(HEALTH_POLL_MS)
+                    if (screenSystemConsole.visibility == View.VISIBLE) thinkingLogView.text = ThinkingLog.text()
                     val status = appShell.liveBridge.health.status()
                     val running = appShell.accessibilityStateHolder.uiState.value.activeAwarenessRunning
                     val changed = running && status != AwarenessHealth.STARTING && status != reportedHealth
@@ -221,6 +234,7 @@ class MainActivity : ComponentActivity() {
                         )
                     ) {
                         reportedHealth = status
+                        ThinkingLog.add("حالة المساعد: ${status.arabic}")
                         statusView.text = status.arabic
                     }
                 }
@@ -344,3 +358,24 @@ class MainActivity : ComponentActivity() {
         private const val MIN_TOUCH_HEIGHT_PX = 96
     }
 }
+
+/** The same gestures on the camera view and the black screen; the last surface also gets TalkBack actions. */
+private fun bindBlindGestures(surfaces: List<View>, gestures: BlindGestures, onStopAssistant: () -> Unit) {
+    surfaces.forEach { it.onBlindGestures(gestures) }
+    // TalkBack takes over swipes and holds, so the same actions are offered in its menu.
+    val home = surfaces.last()
+    listOf(
+        R.string.main_push_to_talk_button to gestures.onHold,
+        R.string.main_action_describe to gestures.onSwipeUp,
+        R.string.main_read_ocr_button to gestures.onDoubleTap,
+        R.string.main_action_stop to onStopAssistant,
+    ).forEach { (label, action) ->
+        ViewCompat.addAccessibilityAction(home, home.context.getString(label)) { _, _ ->
+            action()
+            true
+        }
+    }
+}
+
+private fun Context.hasPermission(permission: String): Boolean =
+    ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED

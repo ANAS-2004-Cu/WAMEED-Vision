@@ -533,6 +533,9 @@ class CameraXSessionAdapter internal constructor(
         return result
     }
 
+    /** The camera is bound to this owner, with or without a preview on screen. */
+    val useLifecycleOwner: (LifecycleOwner) -> Unit get() = config.cameraBinder::setLifecycleOwner
+
     fun attachPreview(lifecycleOwner: LifecycleOwner, previewView: PreviewView) {
         config.cameraBinder.setLifecycleOwner(lifecycleOwner)
         config.cameraBinder.attachPreview(previewView)

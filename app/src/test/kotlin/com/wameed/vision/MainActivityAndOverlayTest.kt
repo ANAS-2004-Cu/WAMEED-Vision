@@ -46,25 +46,27 @@ class MainActivityAndOverlayTest {
         val overlay = activity.findViewById<BoundingBoxOverlayView>(R.id.boundingBoxOverlay)
 
         assertEquals(View.VISIBLE, permissionBanner.visibility)
-        assertEquals(View.VISIBLE, liveScreen.visibility)
-        assertEquals(View.GONE, oledScreen.visibility)
+        // The black screen is home; camera and log are opened on demand and closed by the same button.
+        assertEquals(View.VISIBLE, oledScreen.visibility)
+        assertEquals(View.GONE, liveScreen.visibility)
         assertEquals(View.GONE, consoleScreen.visibility)
 
-        activity.findViewById<Button>(R.id.tabOledBlackButton).performClick()
-        assertEquals(ActiveScreenTab.OLED_BLACK_SAVER, app.accessibilityStateHolder.uiState.value.activeTab)
-        assertTrue(app.accessibilityStateHolder.uiState.value.isPreviewSuppressedForBattery)
-        assertEquals(View.GONE, liveScreen.visibility)
-        assertEquals(View.VISIBLE, oledScreen.visibility)
-
         activity.findViewById<Button>(R.id.tabConsoleButton).performClick()
+        Robolectric.flushForegroundThreadScheduler()
         assertEquals(ActiveScreenTab.SYSTEM_CONSOLE, app.accessibilityStateHolder.uiState.value.activeTab)
         assertEquals(View.VISIBLE, consoleScreen.visibility)
         val memText = activity.findViewById<TextView>(R.id.consoleMemoryAndThermalText).text.toString()
         assertTrue(memText.contains("800 MB"))
 
+        activity.findViewById<Button>(R.id.tabConsoleButton).performClick()
+        assertEquals(ActiveScreenTab.OLED_BLACK_SAVER, app.accessibilityStateHolder.uiState.value.activeTab)
+        assertTrue(app.accessibilityStateHolder.uiState.value.isPreviewSuppressedForBattery)
+
         activity.findViewById<Button>(R.id.tabLiveVisionButton).performClick()
+        Robolectric.flushForegroundThreadScheduler()
         assertEquals(ActiveScreenTab.LIVE_VISION, app.accessibilityStateHolder.uiState.value.activeTab)
         assertFalse(app.accessibilityStateHolder.uiState.value.isPreviewSuppressedForBattery)
+        assertEquals(View.VISIBLE, liveScreen.visibility)
 
         val sampleBoxes = listOf(
             DetectedBoxUiModel(

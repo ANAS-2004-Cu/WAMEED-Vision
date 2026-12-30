@@ -98,7 +98,7 @@ internal class LivePipelineRuntimeBridge(
     private val latestSpatialRef = AtomicReference<SpatialFrameAssessment?>(null)
     private val detectorDiagNoteRef = AtomicReference("Standby")
     private val processingBusy = AtomicBoolean(false)
-    val attention = AttentionAgent()
+    val attention = AttentionAgent(ThinkingLog::add)
     private val lastFaceSpokenMsRef = AtomicLong(0L)
     private val lastFaceNameRef = AtomicReference<String?>(null)
 
@@ -244,6 +244,7 @@ internal class LivePipelineRuntimeBridge(
 
     private fun readPhoto(photo: Bitmap?, onCompleted: (String) -> Unit) {
         val text = photo?.let { runCatching { deps.documentReader.read(it) }.getOrNull() }
+        ThinkingLog.add("قراية: ${if (photo == null) "الصورة متاخدتش" else text ?: "محرك القراية فشل"}")
         when {
             text == null -> {
                 announcer.say("مقدرتش أقرا، جرب تاني", "I could not read, try again")
@@ -384,7 +385,10 @@ internal class LivePipelineRuntimeBridge(
                 createdAtMonotonicMs = nowMs,
             ),
         )
-        if (spoken) attention.said(view[decision.index], nowMs)
+        if (spoken) {
+            attention.said(view[decision.index], nowMs)
+            ThinkingLog.add("قلت: ${hazardSentence(deps, candidates[decision.index], view[decision.index].label)}")
+        }
     }
 
     private fun ensureLazySessionInitialized() {

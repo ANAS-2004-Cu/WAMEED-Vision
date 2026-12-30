@@ -18,7 +18,7 @@ internal data class Decision(val index: Int, val interrupts: Boolean)
  *
  * The user can still ask what is in front of them and hear about everything.
  */
-internal class AttentionAgent {
+internal class AttentionAgent(private val explain: (String) -> Unit = {}) {
     private data class Memory(
         var seenAtMs: Long,
         var sightings: Int = 0,
@@ -28,6 +28,7 @@ internal class AttentionAgent {
 
     private val memory = HashMap<String, Memory>()
     private var lastSaidAtMs: Long? = null
+    private val lastReason = HashMap<String, Verdict>()
 
     @Synchronized
     fun decide(view: List<Sighting>, nowMs: Long): Decision? {
@@ -37,8 +38,10 @@ internal class AttentionAgent {
             entry.seenAtMs = nowMs
             entry.sightings++
         }
+        val verdicts = view.map { judge(it, nowMs) }
+        view.forEachIndexed { index, sighting -> report(sighting, verdicts[index]) }
         val best = view.indices
-            .filter { matters(view[it]) && isDue(view[it], nowMs) }
+            .filter { verdicts[it] == Verdict.DUE }
             .maxByOrNull { urgency(view[it]) }
         return best?.let { Decision(it, interrupts = isAboutToHit(view[it])) }
     }
@@ -56,22 +59,34 @@ internal class AttentionAgent {
     @Synchronized
     fun clear() {
         memory.clear()
+        lastReason.clear()
         lastSaidAtMs = null
     }
 
-    private fun matters(sighting: Sighting): Boolean {
+    /** Every change of mind is written down once, so the log shows why something was or was not said. */
+    private fun report(sighting: Sighting, verdict: Verdict) {
+        if (lastReason.put(key(sighting), verdict) == verdict) return
+        val name = LiveDistanceAndSpeechFormatter.arabicObjectLabel(sighting.label)
+        explain("$name (${sighting.label}): ${verdict.reason}")
+    }
+
+    private fun judge(sighting: Sighting, nowMs: Long): Verdict {
+        val label = sighting.label.lowercase()
+        val vehicle = label in VEHICLES
         val close = sighting.band == ProximityBand.IMMEDIATE_CONTACT_RISK || sighting.band == ProximityBand.NEAR
         val ahead = sighting.direction != RelativeDirection.LEFT && sighting.direction != RelativeDirection.RIGHT
-        return when (sighting.label.lowercase()) {
-            in VEHICLES -> close || sighting.band == ProximityBand.MID_RANGE
-            in WALK_INTO -> close && ahead
-            in HARMLESS -> false
-            // Something unnamed is only worth a word when it fills the way right in front.
-            else -> sighting.band == ProximityBand.IMMEDIATE_CONTACT_RISK && ahead
+        // Something unnamed is only worth a word when it fills the way right in front.
+        val unnamed = !vehicle && label !in WALK_INTO && sighting.band != ProximityBand.IMMEDIATE_CONTACT_RISK
+        return when {
+            label in HARMLESS -> Verdict.HARMLESS
+            !close && !(vehicle && sighting.band == ProximityBand.MID_RANGE) -> Verdict.FAR
+            !vehicle && !ahead -> Verdict.ASIDE
+            unnamed -> Verdict.UNNAMED_NOT_TOUCHING
+            else -> timing(sighting, nowMs)
         }
     }
 
-    private fun isDue(sighting: Sighting, nowMs: Long): Boolean {
+    private fun timing(sighting: Sighting, nowMs: Long): Verdict {
         val entry = memory.getValue(key(sighting))
         val urgent = isAboutToHit(sighting)
         val said = entry.saidBand
@@ -79,8 +94,14 @@ internal class AttentionAgent {
             (sighting.band == ProximityBand.IMMEDIATE_CONTACT_RISK && said != ProximityBand.IMMEDIATE_CONTACT_RISK) ||
             nowMs - entry.saidAtMs >= REMIND_AFTER_MS
         val sinceLast = lastSaidAtMs?.let { nowMs - it } ?: Long.MAX_VALUE
-        val calm = entry.sightings >= SIGHTINGS_NEEDED && sinceLast >= QUIET_GAP_MS
-        return newsworthy && (calm || (urgent && sinceLast >= URGENT_GAP_MS))
+        val seenEnough = urgent || entry.sightings >= SIGHTINGS_NEEDED
+        val quiet = sinceLast >= if (urgent) URGENT_GAP_MS else QUIET_GAP_MS
+        return when {
+            !newsworthy -> Verdict.ALREADY_SAID
+            !seenEnough -> Verdict.NEEDS_SECOND_LOOK
+            !quiet -> Verdict.WAITING
+            else -> Verdict.DUE
+        }
     }
 
     private fun isAboutToHit(sighting: Sighting): Boolean =
@@ -101,6 +122,17 @@ internal class AttentionAgent {
         val label = sighting.label.lowercase()
         // A car on the other side is another car; a chair that shifts in the picture is the same chair.
         return if (label in VEHICLES) "$label|${sighting.direction}" else label
+    }
+
+    private enum class Verdict(val reason: String) {
+        HARMLESS("مش خطر، ساكت"),
+        FAR("بعيد، ساكت"),
+        ASIDE("على الجنب مش في الطريق، ساكت"),
+        UNNAMED_NOT_TOUCHING("مش معروف ولسه مش لازق، ساكت"),
+        ALREADY_SAID("قلته قبل كده"),
+        NEEDS_SECOND_LOOK("بتأكد إني شايفه"),
+        WAITING("مهم بس مستني الدور"),
+        DUE("مهم، مرشّح يتقال"),
     }
 
     private companion object {
